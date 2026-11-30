@@ -10,11 +10,11 @@ subcommand's parser, not at the top level, so argparse refused the command
 before any work started. Nothing caught it, because the only thing that would
 have is running the review, which costs a review.
 
-Engine 0.9 has one console command, `peerreview`, with two subcommands, and
-each one parses its own arguments: `peerreview --help` lists `review` and
-`report` and carries no options of its own. That makes the same class of
-mistake easy to repeat in the other direction, by writing an option before the
-subcommand where there is nothing to accept it.
+The engine has one console command, `peerreview`, with three subcommands, and
+each one parses its own arguments: `peerreview --help` lists `review`,
+`check-fixes` and `report` and carries no options of its own. That makes the
+same class of mistake easy to repeat in the other direction, by writing an
+option before the subcommand where there is nothing to accept it.
 
 The first version of this check read the skill and the engine's two parsers
 only, so the same mistake went on living in the pages an editor actually
@@ -24,7 +24,8 @@ So every document a reader is given is read here, every command in it is routed
 to whatever would really run it, and the flags the prose names are checked
 against the same parsers:
 
-- `peerreview review` and `peerreview report` against the engine's own parsers
+- `peerreview review`, `peerreview check-fixes` and `peerreview report` against
+  the engine's own parsers
 - `scripts/*.py` against that script's `build_parser`, or, for a script that
   defines none, against the fact that it takes no arguments
 - `npm run <target>` against the scripts in `package.json`
@@ -33,15 +34,15 @@ against the same parsers:
 - every `--flag` the prose puts in backticks has to be a flag one of those
   parsers accepts, and a flag the prose says does not exist has to be absent
 
-Only three engine names are imported, and all three come off
-`peerreviewagents.__all__`: `CLI_COMMANDS`, `review_parser` and
-`report_parser`, each parser taking its own `prog` so a usage line names
-whatever invoked it. Nothing here reaches into `peerreviewagents.cli` or
-`peerreviewagents.plugin`: those are the engine's internals, free to move
-between releases, and a check that imported one would break on an upgrade
-rather than on a change to the surface the engine supports. Running a review
-from Python goes through `review`, or through `review_main` and `report_main`,
-which the engine exports as well.
+Only four engine names are imported, and all four come off
+`peerreviewagents.__all__`: `CLI_COMMANDS`, `review_parser`,
+`check_fixes_parser` and `report_parser`, each parser taking its own `prog` so
+a usage line names whatever invoked it. Nothing here reaches into
+`peerreviewagents.cli` or `peerreviewagents.plugin`: those are the engine's
+internals, free to move between releases, and a check that imported one would
+break on an upgrade rather than on a change to the surface the engine supports.
+Running a review from Python goes through `review`, or through `review_main`,
+`check_fixes_main` and `report_main`, which the engine exports as well.
 
 Parsing touches no files, spends nothing, and calls no model.
 """
@@ -165,9 +166,18 @@ def engine_required() -> bool:
 
 def load_parsers():
     """The engine's own parsers, one per subcommand. Raises with no engine."""
-    from peerreviewagents import CLI_COMMANDS, report_parser, review_parser
+    from peerreviewagents import (
+        CLI_COMMANDS,
+        check_fixes_parser,
+        report_parser,
+        review_parser,
+    )
 
-    return CLI_COMMANDS, {"review": review_parser, "report": report_parser}
+    return CLI_COMMANDS, {
+        "review": review_parser,
+        "check-fixes": check_fixes_parser,
+        "report": report_parser,
+    }
 
 
 def npm_targets() -> set[str]:

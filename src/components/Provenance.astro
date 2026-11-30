@@ -126,6 +126,14 @@ const engineHash = generator?.engine_fingerprint || {};
 const transport = generator?.transport || {};
 const plugin = generator?.plugin || {};
 const pluginHash = plugin.fingerprint || {};
+// The two trees the panel ran out of, each pinned by its own digest, and the
+// one file that drives them. The orchestrator is a program the plugin ships
+// rather than a document some runner interpreted, so what pins the shape of a
+// run is that file's digest and the fingerprint of the agent definitions
+// beside it. A record from a release that named a workflow document instead
+// has neither, and the cell then prints what it has.
+const agentsHash = plugin.agents || {};
+const orchestratorHash = String(plugin.orchestrator_sha256 || "");
 const input = generator?.input || {};
 const runRecord = generator?.run || {};
 const attestation = generator?.attestation || {};
@@ -149,6 +157,19 @@ const agentRows = (Array.isArray(generator?.agents) ? generator.agents : []).map
   attempt: typeof row.attempt === "number" ? row.attempt : null,
   findings: typeof row.findings === "number" ? row.findings : null,
   noneFound: row.none_found === true,
+  // How the seat finished, in the engine's own words, with its sentence of
+  // detail where it wrote one. A seat that ended over the token ceiling, or
+  // answered nothing, wrote a shorter report than a seat that finished, and
+  // the table says which is which rather than leaving a thin report to read
+  // as a short one.
+  ending: String(row.ending || "").trim(),
+  detail: String(row.detail || "").trim(),
+  // Two different measurements, and they are never added or compared. The
+  // cumulative figure is what that seat spent in total, cache reads included.
+  // The peak is the widest its context ever grew, which is the number an
+  // ending over the ceiling is about.
+  tokensSpent: typeof row.tokens_cumulative === "number" ? row.tokens_cumulative : null,
+  tokensPeak: typeof row.tokens_peak_context === "number" ? row.tokens_peak_context : null,
   // The citation lane's workers look references up and write rows into a
   // ledger. They write no finding, no track report and no part of the letter,
   // so they are shown in this table and left out of every count of who read
@@ -221,6 +242,51 @@ const sourceOfBytes = input.local_file === undefined
     ? "supplied locally"
     : "fetched from the identifier";
 
+// Whether a model read the pages of the paper before the panel saw it. The
+// engine reads a manuscript first: a model looks at the page images, rewrites
+// an equation the converter mangled, describes every figure and transcribes a
+// page no text came out of, and the manuscript is sealed behind it.
+//
+// `reader_failed` is the one field that changes how the whole review should be
+// read. A reader that failed leaves a sealed manuscript with the converter's
+// mangled equations in it and no description under any figure, so every
+// quotation in the letter is a quotation of that. The engine refuses to
+// publish such a run, so this should never be a page a reader meets, and it is
+// rendered anyway: a bundle written by hand, or built by an older release,
+// would otherwise look exactly like a run whose reader did its work. A record
+// with no read block at all is a folder that arrived already sealed, with no
+// stage of its own to report, and gets no line rather than an invented one.
+const readRecord = runRecord.read || null;
+const readerFailed = readRecord?.reader_failed === true;
+const readReason = String(readRecord?.reason || "").trim();
+const readModel = String(readRecord?.model || "").trim();
+const readNumber = (key) => (typeof readRecord?.[key] === "number" ? readRecord[key] : null);
+const readPages = readNumber("pages");
+const readPagesViewed = readNumber("pages_viewed");
+const readAttempts = readNumber("attempts");
+const readActions = readNumber("actions");
+const readToolCalls = readNumber("tool_calls");
+// Pages against pages viewed is the number that says a seal was not a reading.
+// It is only shown where both were recorded and the reader left pages it never
+// opened, because a reader that viewed every page has nothing to answer for.
+const readPagesUnseen = readPages !== null && readPagesViewed !== null && readPagesViewed < readPages;
+
+// How much of the code check happened. The answers themselves are in the
+// bundle's issues.json, and this is the question the page asks: did that stage
+// do the work. It is here because of an asymmetry in what publishing refuses. A
+// failed reader makes a run unpublishable. A code check that answered nothing
+// leaves a run the engine calls complete and publishable, with nothing in the
+// letter's "Checked against the code" section and so no section at all, which
+// is the same page a run whose code agreed with every finding would leave.
+const codeCheck = runRecord.code_check || null;
+const codeCheckSilent = codeCheck?.silent === true;
+const codeCheckIncomplete = codeCheck?.incomplete === true;
+const codeCheckReason = String(codeCheck?.incomplete_reason || "").trim();
+const codeCheckNumber = (key) => (typeof codeCheck?.[key] === "number" ? codeCheck[key] : null);
+const codeChecked = codeCheckNumber("checked");
+const codeNotChecked = codeCheckNumber("not_checked");
+const codeOverCap = codeCheckNumber("over_cap");
+
 // The citation lane. It reads the reference list, looks each entry up in
 // Crossref and Europe PMC, and checks in-text uses against the source each one
 // names. What goes on this page and what stays in the downloadable record was
@@ -247,6 +313,17 @@ const citeCounts = citations?.counts || {};
 const citeCount = (key) => (typeof citeCounts[key] === "number" ? citeCounts[key] : 0);
 const citeReferences = citeCount("references");
 const citeTable = citeEnabled && citeReferences > 0;
+// Whether any lookup reached a host at all. A lane on a machine with no route
+// out, or behind a firewall, writes a full table of references in which every
+// one could not be checked, and that table has the same shape as one from a
+// lane that asked and was answered. `hosts_reached: false` is the engine's own
+// answer, with its sentence for why under `unchecked_reason`, and it is the
+// difference between "these references were checked and some did not resolve"
+// and "nothing about this reference list was checked". A record from a release
+// that did not answer the question leaves the field out, and the page then says
+// nothing either way rather than guessing.
+const citeReachedNothing = citations?.hosts_reached === false;
+const citeUncheckedReason = String(citations?.unchecked_reason || "").trim();
 const citeStates = (citeTable
   ? [
       {
@@ -365,7 +442,7 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
       </div>
     )}
 
-    {generator && (pluginHash.sha256 || plugin.workflow_sha256) && (
+    {generator && (pluginHash.sha256 || agentsHash.sha256 || orchestratorHash) && (
       <div class="prov__cell">
         <p class="label">Review plugin</p>
         <p class="prov__value mono">
@@ -379,9 +456,14 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
             {pluginHash.file_count} files, sha256 {String(pluginHash.sha256).slice(0, 16)}…
           </p>
         )}
-        {plugin.workflow_sha256 && (
-          <p class="prov__hash mono" title={plugin.workflow_sha256}>
-            workflow sha256 {String(plugin.workflow_sha256).slice(0, 16)}…
+        {agentsHash.sha256 && (
+          <p class="prov__hash mono" title={agentsHash.sha256}>
+            {agentsHash.file_count} agent definitions, sha256 {String(agentsHash.sha256).slice(0, 16)}…
+          </p>
+        )}
+        {orchestratorHash && (
+          <p class="prov__hash mono" title={orchestratorHash}>
+            orchestrator sha256 {orchestratorHash.slice(0, 16)}…
           </p>
         )}
       </div>
@@ -507,6 +589,35 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
       )}
     </div>
 
+    {/* And whether a model read those pages before the panel did. The cell is
+        about the stage rather than the converter: the format above says what
+        the panel was handed, and this says who looked at the pages it came
+        from. A record with no read block is a folder that arrived sealed, with
+        no stage of its own to report, and gets no cell. */}
+    {generator && readRecord && (
+      <div class="prov__cell">
+        <p class="label">Pages read first</p>
+        <p class="prov__value mono">
+          {readerFailed
+            ? "the reader failed"
+            : readPages !== null && readPagesViewed !== null
+              ? `${readPagesViewed} of ${readPages} pages viewed`
+              : readPages !== null
+                ? `${readPages} page${readPages === 1 ? "" : "s"}`
+                : "read, pages unrecorded"}
+        </p>
+        <p class="prov__hash">
+          {readModel ? <span class="mono">{readModel}</span> : "a model"}
+          {readActions !== null
+            ? ` made ${readActions} change${readActions === 1 ? "" : "s"} to the converted text`
+            : " read the pages"}
+          {readToolCalls !== null ? ` in ${readToolCalls} tool call${readToolCalls === 1 ? "" : "s"}` : ""}
+          {readAttempts !== null && readAttempts > 1 ? `, on attempt ${readAttempts}` : ""}
+          .
+        </p>
+      </div>
+    )}
+
     {screens.desk_screen_mode && (
       <div class="prov__cell">
         <p class="label">Desk screen</p>
@@ -604,6 +715,71 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
     </p>
   )}
 
+  {/* The three facts a run can carry that leave a review looking finished
+      while part of it did not happen. Publishing refuses a failed reader, and
+      it publishes a silent code check and a citation lane that reached nothing
+      as complete, so all three are stated here in the same voice: what did not
+      happen, and what a reader may not conclude from the quiet. */}
+  {generator && readerFailed && (
+    <p class="prov__warn prov__warn--block">
+      <strong>The model that reads the paper before the panel failed.</strong>{" "}
+      The manuscript was sealed with the converter's own output in it, so the
+      equations the converter mangled were never rewritten and no figure carries
+      a description written from the page. Every quotation in this review is a
+      quotation of that text rather than of the paper as it was typeset.
+      {readReason && <span class="prov__attest">{readReason}</span>}
+      {readPagesUnseen && (
+        <span class="prov__attest">
+          {`The reader opened ${readPagesViewed} of the ${readPages} pages before it stopped.`}
+        </span>
+      )}
+    </p>
+  )}
+
+  {generator && !readerFailed && readPagesUnseen && (
+    <p class="prov__warn prov__warn--block">
+      <strong>The reader sealed the manuscript without opening every
+      page.</strong>{" "}
+      {`It viewed ${readPagesViewed} of the ${readPages} pages. On the pages it did not open, the text the panel read is the converter's, with no equation rewritten and no figure described from the page image.`}
+    </p>
+  )}
+
+  {generator && codeCheck && (codeCheckSilent || codeCheckIncomplete) && (
+    <p class="prov__warn prov__warn--block">
+      <strong>
+        {codeCheckSilent
+          ? "The stage that reads findings against the code answered nothing."
+          : "The stage that reads findings against the code stopped part way."}
+      </strong>{" "}
+      {codeCheckSilent
+        ? "It was handed the code and the findings that rest on a method claim, and it filed no answer at all."
+        : "It answered for some of the findings it was handed and then stopped."}
+      {typeof codeNotChecked === "number" && codeNotChecked > 0 && (
+        <span>
+          {` ${codeNotChecked} finding${codeNotChecked === 1 ? "" : "s"} that asserted how something was computed ${codeNotChecked === 1 ? "was" : "were"} never read against the code`}
+          {typeof codeChecked === "number" ? `, and ${codeChecked} ${codeChecked === 1 ? "was" : "were"}.` : "."}
+        </span>
+      )}
+      {" "}Those findings stand exactly as their reviewers filed them, which is
+      neither a check nor a clearance: nothing here says the code bears them out
+      and nothing here says it contradicts them.
+      {codeCheckReason && <span class="prov__attest">{codeCheckReason}</span>}
+    </p>
+  )}
+
+  {generator && citeReachedNothing && (
+    <p class="prov__warn prov__warn--block">
+      <strong>No reference in this paper was checked.</strong> The lane that
+      looks the reference list up reached no index at all, so every entry is
+      unchecked rather than checked and found wanting. Nothing on this page is
+      evidence about the reference list either way, and the counts below are a
+      record of what was attempted.
+      {citeUncheckedReason && (
+        <span class="prov__attest">{citeUncheckedReason}</span>
+      )}
+    </p>
+  )}
+
   {generator && advisoryRows.length > 0 && (
     <details class="prov__more">
       <summary>The engine's own judgement, which decided nothing</summary>
@@ -634,7 +810,7 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
         <table class="prov__table">
           <thead>
             <tr>
-              <th>Agent</th><th>Track</th><th>Model asked</th><th>Model ran</th><th>Findings</th><th>Tool calls</th>
+              <th>Agent</th><th>Track</th><th>Model asked</th><th>Model ran</th><th>How it ended</th><th>Findings</th><th>Tool calls</th><th>Tokens spent</th><th>Peak context</th>
             </tr>
           </thead>
           <tbody>
@@ -647,12 +823,22 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
                 <td class="mono">{row.track || "N/A"}</td>
                 <td class="mono">{row.assignedModel || "N/A"}</td>
                 <td class="mono">{row.model || "unrecorded"}</td>
+                <td>
+                  {row.ending || "unrecorded"}
+                  {row.detail && <span class="prov__tool">{row.detail}</span>}
+                </td>
                 <td class="mono">
                   {row.noneFound
                     ? "none found"
                     : row.findings == null ? "N/A" : row.findings}
                 </td>
                 <td class="mono">{row.toolCalls == null ? "N/A" : row.toolCalls}</td>
+                <td class="mono">
+                  {row.tokensSpent == null ? "N/A" : row.tokensSpent.toLocaleString("en-US")}
+                </td>
+                <td class="mono">
+                  {row.tokensPeak == null ? "N/A" : row.tokensPeak.toLocaleString("en-US")}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -663,7 +849,15 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
         told to use and Model ran is what the harness record says it was seen
         using, and the second column is never filled in from the first: a slot
         reading unrecorded is one nobody observed, not one that ran what it was
-        asked for.
+        asked for. How it ended is the engine's own word for how that seat
+        stopped, with its sentence of detail where it wrote one: a seat that
+        ran out of its token ceiling, or answered nothing, filed a shorter
+        report than a seat that finished, and this column is how a reader tells
+        a short report from a thin one. The two token columns are different
+        measurements and are never added or compared: spent is everything that
+        seat cost, cache reads included, and peak context is the widest its
+        context ever grew, which is the number a seat that ended over the
+        ceiling ran into.
         {workerRows.length > 0 && (
           <span class="prov__attest">
             A row marked as writing no part of the review is a citation lane
@@ -733,6 +927,14 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
           it, so this page cannot say what that lane looked up or checked.
           Nothing follows from that about the reference list either way. The
           run's own account of why there are no counts is below.
+        </p>
+      )}
+      {citeTable && citeReachedNothing && (
+        <p class="prov__note">
+          None of these lookups reached an index. The table below is a record of
+          what the lane tried and of nothing it learned, so a row in it says
+          only that the reference was never checked.
+          {citeUncheckedReason ? ` ${citeUncheckedReason}` : ""}
         </p>
       )}
       {citeTable && (
@@ -822,6 +1024,20 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
       A finding that rests on the code names the file and the lines, and the
       engine checked the quoted lines against that copy. Nothing else of the
       code is published here.
+    </p>
+  )}
+
+  {/* What that stage did with the findings, where it did the work. A stage
+      that answered nothing or stopped part way is stated above instead, in
+      the warnings, because it is a fact about what this review did not do. */}
+  {generator && codeCheck && !codeCheckSilent && !codeCheckIncomplete && codeChecked !== null && (
+    <p class="prov__note">
+      {`${codeChecked} finding${codeChecked === 1 ? "" : "s"} that asserted how something was computed ${codeChecked === 1 ? "was" : "were"} read against that code before ${codeChecked === 1 ? "it was" : "they were"} allowed to become one of this review's asks.`}
+      {codeOverCap
+        ? ` ${codeOverCap} further finding${codeOverCap === 1 ? "" : "s"} rested on a method claim and fell past the limit on the stage, so ${codeOverCap === 1 ? "it was" : "they were"} left exactly as ${codeOverCap === 1 ? "its reviewer" : "their reviewers"} filed ${codeOverCap === 1 ? "it" : "them"}, which is neither a check nor a clearance.`
+        : ""}
+      {" "}The answers are in this bundle's issues.json, and the letter prints
+      every finding the code contradicted with the lines that decided it.
     </p>
   )}
 

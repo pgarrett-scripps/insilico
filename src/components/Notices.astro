@@ -26,6 +26,23 @@ const claim = provenance.submitter_is_author || "";
 const panelSize = Array.isArray(provenance.panel) ? provenance.panel.length : 0;
 const reportCount = panelSize ? `${panelSize} reports` : "specialist reports";
 
+// The three stages of a run that can do less than they were asked to and
+// leave a review that reads as finished. The provenance panel further down the
+// page carries each of them in full, and they are repeated up here because a
+// reader who stops after the letter would otherwise never learn of them. Only
+// one of the three makes a run unpublishable, so the other two are reviews a
+// reader can actually meet: a code check that answered nothing, and a citation
+// lane that reached no index, both leave a run the engine calls complete.
+const run = provenance.generator?.run || {};
+const readStage = run.read || null;
+const codeCheck = run.code_check || null;
+const citationLane = run.citations || null;
+const readPages = typeof readStage?.pages === "number" ? readStage.pages : null;
+const readViewed = typeof readStage?.pages_viewed === "number" ? readStage.pages_viewed : null;
+const notCheckedAgainstCode = typeof codeCheck?.not_checked === "number"
+  ? codeCheck.not_checked
+  : null;
+
 const notices: {tone: string, title: string, body: string[]}[] = [];
 
 if (provenance.desk_rejected) {
@@ -35,6 +52,60 @@ if (provenance.desk_rejected) {
     body: [
       "Stopped before review, so there are no specialist reports below. The editor's reasoning is the whole record of this submission.",
     ],
+  });
+}
+
+if (readStage?.reader_failed === true) {
+  const body = [
+    "A model reads the pages of the paper before the panel sees it, rewriting the equations the converter mangled and describing each figure from the page image. That stage failed here, so the manuscript was sealed with the converter's own output in it and every quotation in this review is a quotation of that text.",
+  ];
+  if (String(readStage.reason || "").trim()) {
+    body.push(String(readStage.reason).trim());
+  }
+  if (readPages !== null && readViewed !== null && readViewed < readPages) {
+    body.push(`The reader opened ${readViewed} of the ${readPages} pages before it stopped.`);
+  }
+  notices.push({
+    tone: "danger",
+    title: "The model that reads the paper first failed",
+    body,
+  });
+}
+
+if (codeCheck && (codeCheck.silent === true || codeCheck.incomplete === true)) {
+  const body = [
+    codeCheck.silent === true
+      ? "The code behind this paper was read beside it, and the stage that reads each method finding against that code filed no answer at all. It is not that the code agreed with the findings. Nothing was read against it."
+      : "The stage that reads each method finding against the code answered for some of them and then stopped, so this review holds a partial check and not a finished one.",
+  ];
+  if (notCheckedAgainstCode) {
+    body.push(
+      `${notCheckedAgainstCode} finding${notCheckedAgainstCode === 1 ? "" : "s"} that asserted how something was computed ${notCheckedAgainstCode === 1 ? "was" : "were"} never read against the code. ${notCheckedAgainstCode === 1 ? "It stands" : "They stand"} exactly as ${notCheckedAgainstCode === 1 ? "its reviewer" : "their reviewers"} filed ${notCheckedAgainstCode === 1 ? "it" : "them"}, which is neither a check nor a clearance.`,
+    );
+  }
+  if (String(codeCheck.incomplete_reason || "").trim()) {
+    body.push(String(codeCheck.incomplete_reason).trim());
+  }
+  notices.push({
+    tone: "warning",
+    title: codeCheck.silent === true
+      ? "The code check answered nothing"
+      : "The code check stopped part way",
+    body,
+  });
+}
+
+if (citationLane?.hosts_reached === false) {
+  const body = [
+    "The lane that looks the reference list up reached no index at all, so no reference in this paper was checked and no in-text use was read against the source it names. Every entry is unchecked rather than checked and found wanting, and nothing in this review is evidence about the reference list either way.",
+  ];
+  if (String(citationLane.unchecked_reason || "").trim()) {
+    body.push(String(citationLane.unchecked_reason).trim());
+  }
+  notices.push({
+    tone: "warning",
+    title: "No reference in this paper was checked",
+    body,
   });
 }
 

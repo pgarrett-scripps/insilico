@@ -2,8 +2,8 @@
 
 // The provenance file carries two record shapes. This checks the one the
 // published corpus cannot: a review generated locally by the plugin inside
-// peerreviewagents 0.9, which does not exist in docs/reviews yet, and the older
-// records the schema has to keep accepting.
+// peerreviewagents 0.10, which does not exist in docs/reviews yet, and the
+// older records the schema has to keep accepting.
 //
 // The point of the version gate is that neither shape can be satisfied by
 // filling the other one's fields with zeros. So these assertions are mostly
@@ -21,7 +21,11 @@ import { assertValidProvenance } from "../src/lib/reviewSchema.js";
 
 const HASH = "a".repeat(64);
 const PLUGIN_HASH = "b".repeat(64);
-const WORKFLOW_HASH = "c".repeat(64);
+// The one file that holds the panel's decisions in engine 0.10. The release
+// before it kept them in a workflow document, and that document's digest was
+// recorded here under workflow_sha256, which nothing writes any more.
+const ORCHESTRATOR_HASH = "c".repeat(64);
+const AGENTS_HASH = "e".repeat(64);
 
 const TRACKS = [
   "stats",
@@ -45,6 +49,11 @@ function citations(overrides = {}) {
     enabled: true,
     complete: false,
     stages_done: false,
+    // The lookups reached a host and some of them answered, which is what
+    // makes the one reference that could not be checked a reference the lane
+    // tried. A lane that reached nothing says so instead, and the record below
+    // covers that run.
+    hosts_reached: true,
     counts: {
       references: 4,
       resolved: 1,
@@ -121,15 +130,32 @@ function code(overrides = {}) {
   };
 }
 
+// How much of the code check happened, for a run whose check read every finding
+// it was handed. The answers themselves are in the issues document and not
+// here. This block exists for the runs the fixtures below cover: a stage that
+// answered nothing, and a stage that stopped part way, both of which the engine
+// publishes as complete with a table of zeroes.
+function codeCheck(overrides = {}) {
+  return {
+    silent: false,
+    incomplete: false,
+    cap: 12,
+    checked: 6,
+    not_checked: 0,
+    over_cap: 0,
+    ...overrides,
+  };
+}
+
 function localRecord(overrides = {}) {
   return {
     schema_version: 4,
     generated_at: "2026-11-12T00:00:00+00:00",
-    pipeline: { version: "0.9.0", sha: "" },
+    pipeline: { version: "0.10.0", sha: "" },
     insilico: { sha: "0".repeat(40) },
     generator: {
       kind: "local-claude-code-plugin",
-      engine: { name: "peerreviewagents", version: "0.9.0" },
+      engine: { name: "peerreviewagents", version: "0.10.0" },
       engine_fingerprint: {
         algorithm: "sha256",
         file_count: 58,
@@ -144,10 +170,20 @@ function localRecord(overrides = {}) {
           sha256: PLUGIN_HASH,
           source: "run_manifest",
         },
-        workflow_sha256: WORKFLOW_HASH,
+        // The agent definitions, hashed apart from the plugin tree they sit
+        // beside: the plugin says which skills a session loaded and these say
+        // what each seat of the panel was told to do.
+        agents: {
+          algorithm: "sha256",
+          file_count: 14,
+          sha256: AGENTS_HASH,
+          source: "run_manifest",
+        },
+        orchestrator_sha256: ORCHESTRATOR_HASH,
         workflow_version: "plugin-two-track-v1",
-        finding_schema_version: "review-finding-v3",
+        finding_schema_version: "review-finding-v4",
         matches_installed_plugin: true,
+        matches_installed_agents: true,
       },
       transport: {
         provider: "claude-code",
@@ -159,6 +195,11 @@ function localRecord(overrides = {}) {
         verified_at: "2026-11-12T09:14:02+00:00",
         paid_api_key_used: false,
       },
+      // One row per seat, as engine 0.10 reports them. Each carries two token
+      // numbers under their own names: everything the seat spent, and the
+      // largest its context ever was. A seat that answered nothing says so in
+      // `ending` with the runner's own sentence in `detail`, which is the only
+      // place a reader learns why.
       agents: [
         {
           slot: "reviewer-1",
@@ -168,8 +209,10 @@ function localRecord(overrides = {}) {
           tool_calls: 18,
           model: "claude-sonnet-5-5",
           assigned_model: "claude-sonnet-5-5",
-          state: "complete",
-          tokens: 142000,
+          state: "done",
+          ending: "answered",
+          tokens_cumulative: 142000,
+          tokens_peak_context: 61000,
           findings: 12,
           none_found: false,
         },
@@ -181,7 +224,27 @@ function localRecord(overrides = {}) {
           tool_calls: 9,
           model: "claude-sonnet-5-5",
           assigned_model: "claude-sonnet-5-5",
+          state: "done",
+          ending: "answered",
+          tokens_cumulative: 58000,
+          tokens_peak_context: 31000,
           findings: 4,
+          none_found: false,
+        },
+        {
+          slot: "audit-field",
+          role: "specialist",
+          track: "field",
+          attempt: 1,
+          tool_calls: 2,
+          model: "claude-sonnet-5-5",
+          assigned_model: "claude-sonnet-5-5",
+          state: "done",
+          ending: "over the token ceiling",
+          detail: "the seat reached its token ceiling before it filed a report",
+          tokens_cumulative: 94000,
+          tokens_peak_context: 47000,
+          findings: 0,
           none_found: false,
         },
         {
@@ -191,13 +254,19 @@ function localRecord(overrides = {}) {
           tool_calls: 6,
           model: "claude-sonnet-5-5",
           assigned_model: "claude-sonnet-5-5",
+          state: "done",
+          ending: "answered",
+          tokens_cumulative: 71000,
+          tokens_peak_context: 44000,
         },
         {
+          // The recorder of engine 0.10 is the orchestrator itself rather than
+          // an agent of its own, and the run reports it with that ending.
           slot: "recorder",
           role: "recorder",
           attempt: 1,
-          model: "claude-haiku-5-5",
-          assigned_model: "claude-haiku-5-5",
+          state: "done",
+          ending: "in process",
         },
         {
           slot: "cite-1",
@@ -207,6 +276,10 @@ function localRecord(overrides = {}) {
           tool_calls: 5,
           model: "claude-haiku-5-5",
           assigned_model: "claude-haiku-5-5",
+          state: "done",
+          ending: "answered",
+          tokens_cumulative: 23000,
+          tokens_peak_context: 12000,
         },
       ],
       input: {
@@ -222,7 +295,7 @@ function localRecord(overrides = {}) {
         arm: "full-two-track",
         provider: "claude-code",
         workflow_version: "plugin-two-track-v1",
-        finding_schema_version: "review-finding-v3",
+        finding_schema_version: "review-finding-v4",
         reviewers: 3,
         specialist_tracks: TRACKS,
         reviewer_models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
@@ -258,13 +331,27 @@ function localRecord(overrides = {}) {
         escalated_count: 4,
         findings_by_track: { stats: 9, citations: 7 },
         wall_seconds: 246.5,
-        tokens_total: 636299,
+        tokens_cumulative: 636299,
+        // The Read stage of this run, as the engine reports it: a reader that
+        // did its work, so nothing on the page warns about the text the panel
+        // was handed.
+        read: {
+          reader_failed: false,
+          sealed: true,
+          model: "claude-opus-5-5",
+          attempts: 1,
+          pages: 4,
+          pages_viewed: 4,
+          actions: 24,
+          tool_calls: 11,
+        },
         errors: [],
         problems: [
           "1 reference(s) could not be checked because the lookups did not answer, which says nothing about whether they exist",
         ],
         citations: citations(),
         code: code(),
+        code_check: codeCheck(),
       },
       advisory_verdict: {
         significance: "moderate",
@@ -421,11 +508,11 @@ paid.generator.transport.paid_api_key_used = true;
 rejects(paid, "a paid API key must not validate as a local review");
 
 // Where the transport claim came from. The run's own start-up probe is the only
-// source: 0.9 proves a Claude Code session loaded the plugin and connected the
-// MCP server before it spends anything, and writes that proof into startup.json.
-// The publish-time probe asked the installed CLI who was logged in at the moment
-// the bundle was written, which is a fact about the publishing machine, and 0.9
-// exposes no authentication status to ask.
+// source: the engine proves a Claude Code session loaded the plugin and
+// connected the MCP server before it spends anything, and writes that proof
+// into startup.json. The publish-time probe asked the installed CLI who was
+// logged in at the moment the bundle was written, which is a fact about the
+// publishing machine, and the engine exposes no authentication status to ask.
 const probed = localRecord();
 probed.generator.transport.verified_by = "publish_time_probe";
 rejects(probed, "a login read on the publishing machine does not describe the run");
@@ -628,21 +715,40 @@ const shortHash = localRecord();
 shortHash.generator.engine_fingerprint.sha256 = "abc";
 rejects(shortHash, "the engine fingerprint must be a full sha256");
 
-// The plugin is what reviews the paper in 0.9, and the engine release does not
+// The plugin is what reviews the paper, and the engine release does not
 // identify it: two runs can both say plugin-two-track-v1 over different agent
-// prompts. Its own bytes, and the hash of the workflow that decides which
-// agents run, are part of the record.
+// prompts. Its own bytes, the bytes of the agent definitions beside it, and
+// the digest of the one file that decides which agents run are all part of the
+// record.
 const noPlugin = localRecord();
 delete noPlugin.generator.plugin;
 rejects(noPlugin, "a plugin run must identify the plugin that ran");
 
-const noWorkflow = localRecord();
-delete noWorkflow.generator.plugin.workflow_sha256;
-rejects(noWorkflow, "the record must say which workflow produced the review");
+const noOrchestrator = localRecord();
+delete noOrchestrator.generator.plugin.orchestrator_sha256;
+rejects(noOrchestrator, "the record must say which orchestrator produced the review");
 
-const shortWorkflow = localRecord();
-shortWorkflow.generator.plugin.workflow_sha256 = "abc";
-rejects(shortWorkflow, "the workflow hash must be a full sha256");
+const shortOrchestrator = localRecord();
+shortOrchestrator.generator.plugin.orchestrator_sha256 = "abc";
+rejects(shortOrchestrator, "the orchestrator digest must be a full sha256");
+
+// The agent definitions are hashed apart from the plugin tree, because a
+// plugin that loaded the same skills over rewritten agent prompts is a
+// different panel, and one fingerprint over both could not say so.
+const noAgentBytes = localRecord();
+delete noAgentBytes.generator.plugin.agents;
+rejects(noAgentBytes, "the record must say which agent definitions ran");
+
+const unsourcedAgentBytes = localRecord();
+delete unsourcedAgentBytes.generator.plugin.agents.source;
+rejects(unsourcedAgentBytes, "the agents fingerprint must say where it was measured");
+
+// And the digest of a workflow document is not a field any release writes now.
+// Engine 0.10 holds the decisions in the orchestrator above, so a record
+// carrying the old field is a record from a pipeline this one is not.
+const oldWorkflowHash = localRecord();
+oldWorkflowHash.generator.plugin.workflow_sha256 = ORCHESTRATOR_HASH;
+rejects(oldWorkflowHash, "no record names a workflow document any more");
 
 const unsourcedPlugin = localRecord();
 delete unsourcedPlugin.generator.plugin.fingerprint.source;
@@ -751,7 +857,7 @@ const silentAboutStatus = localRecord();
 delete silentAboutStatus.generator.run.status;
 rejects(silentAboutStatus, "a record must say that the run finished");
 
-// The engine answers the publish question itself in 0.9, from read_run, and the
+// The engine answers the publish question itself, from read_run, and the
 // record carries its answer rather than this repository's reading of the same
 // files. A record that admits the engine refused the run, or that omits the
 // flag, is not a bundle the gate let through.
@@ -762,6 +868,84 @@ rejects(unpublishable, "a run the engine refused must not validate as published"
 const silentAboutPublishable = localRecord();
 delete silentAboutPublishable.generator.run.publishable;
 rejects(silentAboutPublishable, "a record must carry the engine's own publish flag");
+
+// The Read stage, which the panel's whole reading rests on: the reader rewrites
+// what the converter mangled and the manuscript is sealed behind it, so a
+// reader that failed leaves every quotation in the letter a quotation of the
+// converter's text. The engine refuses to publish such a run, and the field is
+// in the record anyway, because a bundle written by hand would otherwise look
+// like a run whose reader did its work.
+const readerFailed = localRecord();
+readerFailed.generator.run.read = {
+  reader_failed: true,
+  sealed: true,
+  reason: "the reader ran out of context before it answered for the pages it had viewed",
+  model: "claude-opus-5-5",
+  attempts: 2,
+  pages: 4,
+  pages_viewed: 2,
+  actions: 3,
+  tool_calls: 7,
+};
+accepts(readerFailed, "a failed reader is a fact the record carries rather than hides");
+
+const readSilentAboutTheReader = localRecord();
+delete readSilentAboutTheReader.generator.run.read.reader_failed;
+rejects(readSilentAboutTheReader, "a read block must answer whether the reader failed");
+
+const readNamingItsWorkspace = localRecord();
+readNamingItsWorkspace.generator.run.read.workspace = "/home/someone/runs/manuscript";
+rejects(readNamingItsWorkspace, "a published read block must not name a folder on one machine");
+
+const noReadStage = localRecord();
+delete noReadStage.generator.run.read;
+accepts(noReadStage, "a folder that arrived already sealed reports no read stage of its own");
+
+// The code check, and the asymmetry that makes its state worth publishing. A
+// failed reader makes a run unpublishable. A code check that answered nothing
+// leaves a run the engine calls complete, with the same table of zeroes a
+// check that agreed with every finding would leave, so the three fields that
+// tell those apart are in the record.
+const silentCodeCheck = localRecord();
+silentCodeCheck.generator.run.code_check = codeCheck({
+  silent: true,
+  checked: 0,
+  not_checked: 6,
+});
+accepts(silentCodeCheck, "a code check that answered nothing publishes that it answered nothing");
+
+const partCheckedCode = localRecord();
+partCheckedCode.generator.run.code_check = codeCheck({
+  incomplete: true,
+  incomplete_reason: "the code reader stopped after the fourth finding and filed what it had",
+  checked: 4,
+  not_checked: 2,
+});
+accepts(partCheckedCode, "a check that stopped part way publishes the engine's reason for it");
+
+const codeCheckWithABlankReason = localRecord();
+codeCheckWithABlankReason.generator.run.code_check = codeCheck({
+  incomplete: true,
+  incomplete_reason: "",
+});
+rejects(codeCheckWithABlankReason, "an empty reason is not a reason a stage stopped");
+
+const codeCheckSilentAboutSilence = localRecord();
+delete codeCheckSilentAboutSilence.generator.run.code_check.silent;
+rejects(codeCheckSilentAboutSilence, "a code check block must answer whether the stage answered");
+
+const noCodeCheckStage = localRecord();
+delete noCodeCheckStage.generator.run.code_check;
+accepts(noCodeCheckStage, "a run that was handed no code reports no code check of its own");
+
+// The two token numbers engine 0.10 separates: what the panel spent and, per
+// seat, the largest a context ever grew. The release before it wrote one
+// ambiguous figure per run under tokens_total, and the name changed with the
+// meaning, so the old name is refused rather than read as the new fact.
+const oldTokenName = localRecord();
+delete oldTokenName.generator.run.tokens_cumulative;
+oldTokenName.generator.run.tokens_total = 636299;
+rejects(oldTokenName, "the run-level token total of an older engine is not this number");
 
 // Where the published review came from. The engine reads the raw ledger when
 // the issues document is missing or damaged, or when it holds no issue over
@@ -818,8 +1002,8 @@ const excused = localRecord();
 excused.generator.run.cause = "the session ended before the editor wrote the review";
 rejects(excused, "a published record must not carry the reason the run stopped");
 
-// `problems` used to mean the same thing and was refused with it. In 0.9.0 the
-// engine appends to that list after it has already decided the run publishable,
+// `problems` used to mean the same thing and was refused with it. The engine
+// appends to that list after it has already decided the run publishable,
 // so a clean review carries lines about what a lane did not finish: a citation
 // stage the lookups never answered, a worker slot observed on another model
 // family. Refusing them now would refuse the ordinary record, and dropping them
@@ -885,6 +1069,39 @@ rejects(laneWithoutCounts, "a lane without its tallies reports a table nobody ca
 const laneWithoutProblems = localRecord();
 delete laneWithoutProblems.generator.run.citations.problems;
 rejects(laneWithoutProblems, "the lane must carry its own unfinished-work lines");
+
+// A lane that never reached a host at all, which is the run of somebody
+// offline or behind a firewall. Every reference comes back as one the lane
+// could not check, which on its own reads like a reference list that was
+// checked and came back doubtful, so the record carries the engine's own
+// answer to whether anything was reached and its sentence for why not.
+const laneReachedNothing = localRecord();
+laneReachedNothing.generator.run.citations = citations({
+  hosts_reached: false,
+  unchecked_reason:
+    "no lookup host could be reached, every request failed to connect, so the retry gaps were not waited out",
+  counts: {
+    references: 4,
+    resolved: 0,
+    could_not_check: 4,
+    with_source_text: 0,
+    uses: 4,
+    uses_judged: 3,
+    cannot_tell: 3,
+    uses_unjudged: 1,
+    lookups: 10,
+  },
+  problems: [
+    "4 reference(s) could not be checked because the lookups did not answer, which says nothing about whether they exist",
+  ],
+  summary:
+    "4 references: 0 resolved, 0 with a metadata mismatch, 0 with an unregistered DOI, 0 not located in either index, 4 could not be checked, 0 never looked up, 0 retracted. 4 in-text uses, 3 judged (0 supported, 0 partly, 0 not supported, 3 cannot tell).",
+});
+accepts(laneReachedNothing, "a lane that reached no host publishes that fact with its reason");
+
+const laneWithABlankReason = localRecord();
+laneWithABlankReason.generator.run.citations.unchecked_reason = "";
+rejects(laneWithABlankReason, "an empty reason explains nothing about what was not checked");
 
 // The bundle does not ship the ledger file, so a path to it in the record points
 // at nothing a reader can open, and the lookups cache is third-party publisher
@@ -1124,7 +1341,7 @@ absoluteReviewId.review.id = "/home/someone/Repos/insilico/docs/reviews/2026/fix
 rejects(absoluteReviewId, "the bundle identifier must not be an absolute path");
 
 // The shape the engine's deleted Python orchestration wrote. It was never
-// published, and 0.9 cannot produce it: the modules behind the debate, the
+// published, and no release since can produce it: the modules behind the debate, the
 // single requested model and the publish-time login probe are gone. A schema
 // that still accepted it would accept a record no run can now back up.
 const versionThree = localRecord({ schema_version: 3 });

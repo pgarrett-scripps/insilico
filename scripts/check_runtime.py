@@ -52,27 +52,44 @@ def main() -> None:
     import peerreviewagents
     import rustypaper
 
-    # What a review actually goes through in 0.9. The engine runs as a Claude
-    # Code plugin, so the installed package's job is to start that run and to
-    # read what it wrote: `review` runs one, `import_paper` ingests the
-    # manuscript, `write_reports` renders the run folder. Those three are the
-    # package's own public surface, and a lock naming a release that ships none
-    # of them is exactly what this check exists to catch. It used to import
-    # `peerreviewagents.engine`, which 0.9.0 deletes with no shim.
-    for name in ("review", "import_paper", "write_reports"):
+    # What a review actually goes through. One Python orchestrator runs the
+    # panel, so the installed package's job is to run it and to read what it
+    # wrote: `review` runs a panel, `check_fixes` reads a revision against an
+    # earlier review's issues, `import_paper` ingests the manuscript,
+    # `write_reports` renders the run folder, and `read_run` is how everything
+    # published here reads one back. Those five are the package's own public
+    # surface, and a lock naming a release that ships none of them is exactly
+    # what this check exists to catch.
+    for name in ("review", "check_fixes", "import_paper", "write_reports", "read_run"):
         assert callable(getattr(peerreviewagents, name)), f"{name} is not importable"
 
-    # And the two commands the local-review skill tells an editor to run have to
-    # be the two the installed console script offers. check_skill_commands.py
+    # The scripted helpers, which are how the fixtures in this repository build
+    # run folders. They are asserted here because a release that dropped them
+    # would leave the test suite with no way to make a run folder except by
+    # writing one by hand, and a hand-written folder tests this pipeline against
+    # a shape nothing produces.
+    for name in ("scripted_review", "scripted_read", "scripted_fix_check"):
+        assert callable(getattr(peerreviewagents, name)), f"{name} is not importable"
+
+    # And the commands the local-review skill tells an editor to run have to be
+    # the ones the installed console script offers. check_skill_commands.py
     # parses every command on that page against these same parsers. This only
     # asserts that the locked release has them, and it asks for them by their
-    # public names: 0.9 exports both parsers and the command list, so nothing
-    # here imports `peerreviewagents.cli` or `peerreviewagents.plugin`, which
-    # are the engine's own internals and free to move between releases.
-    from peerreviewagents import CLI_COMMANDS, report_parser, review_parser
+    # public names, so nothing here imports `peerreviewagents.cli` or
+    # `peerreviewagents.plugin`, which are the engine's own internals and free
+    # to move between releases.
+    from peerreviewagents import (
+        CLI_COMMANDS,
+        check_fixes_parser,
+        report_parser,
+        review_parser,
+    )
 
-    assert CLI_COMMANDS == ("review", "report"), f"unexpected engine commands: {CLI_COMMANDS}"
+    assert CLI_COMMANDS == ("review", "check-fixes", "report"), (
+        f"unexpected engine commands: {CLI_COMMANDS}"
+    )
     assert callable(review_parser) and callable(report_parser)
+    assert callable(check_fixes_parser)
     assert callable(rustypaper.convert)
     print(f"Verified {len(locked)} locked packages, the engine built from "
           f"{pinned.rsplit('/', 1)[-1]}, and the review runtime imports")

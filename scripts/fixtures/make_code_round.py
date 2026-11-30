@@ -12,9 +12,10 @@ the sentences below. The code is a folder written here too, committed as a real
 git checkout so that the commit, the branch and the clean state the run records
 are read off git rather than invented, and holding three files a snapshot has no
 business copying so that what the snapshot left out is a number the publish path
-has something to say about. The reader, the reviewers, the editor and the
-recorder are all this script, driving the engine's own plugin in the order a
-session calls it.
+has something to say about. The run is the engine's public `scripted_review`:
+the arm is planned and run as it always is and the recorder writes the review in
+this process, with the reviewing seats, the code check and the editor filled by
+the scripts below instead of by a model.
 
 What the publish path gets out of this that it cannot get anywhere else:
 
@@ -55,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from make_engine_rounds import pdf_bytes, quoted_once, refused, whole_paper  # noqa: E402
+from make_engine_rounds import pdf_bytes, quoted_once  # noqa: E402
 
 # The arm that plans specialists, which is the only kind of arm the code lane is
 # planned in, with one core reviewer and one specialist track beside the code
@@ -355,7 +356,7 @@ def code_slice(path: str, first: str, last: str) -> tuple[int, int, str]:
     return start, end, "\n".join(rows)
 
 
-def file_a_finding(server, token: str, slot: str, paper: str, filing: dict) -> str:
+def file_a_finding(slot, paper: str, filing: dict) -> str:
     """One finding, with its code evidence where the filing carries some."""
     quoted_once(paper, filing["sentence"])
     extra = {}
@@ -365,19 +366,119 @@ def file_a_finding(server, token: str, slot: str, paper: str, filing: dict) -> s
                  "code_end_line": line, "code_quote": filing["code_quote"]}
     if filing.get("assumed_method"):
         extra["assumed_method"] = filing["assumed_method"]
-    stored = server.submit_finding(
-        token, title=filing["title"], quote=filing["sentence"],
-        comment=filing["comment"], severity=filing["severity"], kind="question",
-        **extra,
+    stored = slot.submit_finding(
+        title=filing["title"], quote=filing["sentence"], comment=filing["comment"],
+        severity=filing["severity"], kind="question", **extra,
     )
-    refused(stored, f"submit_finding {slot} {filing['title'][:40]}")
     return stored["finding_uid"]
 
 
+def reviewer_script(filings: tuple, uids: dict, reads_code: bool = False):
+    """One reviewing seat's script: read the paper, open what it needs, file.
+
+    The uids come back from the server and are collected for the seats that run
+    after this one: the code check answers a finding by uid, and the editor
+    groups one by uid.
+    """
+
+    def script(slot) -> None:
+        paper = slot.whole_paper()
+        if reads_code:
+            # What the lane does before it concludes anything: find the number
+            # the methods section names, then read the file around the hit. Both
+            # are recorded with the review as what this reviewer opened.
+            slot.search_code(query="FDR_THRESHOLD")
+            slot.read_code(path=CODE_FINDING["code_path"])
+            # The data the counts were taken from, which the snapshot lists and
+            # does not copy. Reading one is what fetches it: the small table
+            # comes back whole and the wide one comes back as a head of itself,
+            # which is the pair of facts the published page has to state.
+            for name in (SMALL_DATA, WIDE_DATA):
+                fetched = slot.read_code(path=name)
+                if name == WIDE_DATA and not fetched.get("partial"):
+                    raise SystemExit(
+                        f"{name} is meant to be larger than the lane serves "
+                        f"whole, and it came back entire: {sorted(fetched)}"
+                    )
+        for filing in filings:
+            uids[filing["title"]] = file_a_finding(slot, paper, filing)
+        slot.submit_report(
+            summary=f"{slot.slot} read the manuscript and filed {len(filings)} finding(s).",
+            limitations=["No code was run."],
+        )
+
+    return script
+
+
+def code_check_script(uids: dict):
+    """The code check's script: answer every finding the lane was handed.
+
+    The lane runs before the editor because its verdicts decide what the editor
+    may group: a finding the code contradicts is out of the issues, and the
+    engine refuses an editor that puts one in.
+    """
+
+    def script(slot) -> None:
+        queue = slot.method_claims()
+        queued = {str(row["finding_uid"]) for row in queue["claims"]}
+        for check in CHECKS:
+            title = check["finding"]["title"]
+            uid = uids[title]
+            if uid not in queued:
+                raise SystemExit(
+                    f"{title!r} was meant to reach the code check and the queue "
+                    f"holds {len(queued)} other finding(s): {queue['claims']}"
+                )
+            if check["verdict"] == "not-shown":
+                extra = {"searches": list(check["searches"])}
+            else:
+                start, end, text = code_slice(check["code_path"], *check["code_lines"])
+                extra = {"code_path": check["code_path"], "code_start_line": start,
+                         "code_end_line": end, "code_quote": text}
+            slot.submit_code_check(
+                finding_uid=uid, verdict=check["verdict"], note=check["note"], **extra,
+            )
+        slot.submit_report(
+            summary=f"{CHECK_SLOT} read the code behind three findings and answered each one.",
+            limitations=["The code was read and never run."],
+        )
+
+    return script
+
+
+def editor_script(uids: dict):
+    """The editor's script: group what survived the code lane, and close."""
+
+    def script(slot) -> None:
+        slot.whole_paper()
+        slot.submit_issues(issues=[
+            {
+                "name": issue["name"],
+                "severity": issue["severity"],
+                "category": issue["category"],
+                "rank": issue["rank"],
+                "statement": issue["statement"],
+                "members": [uids[title] for title in issue["members"]],
+            }
+            for issue in ISSUES
+        ])
+        slot.submit_editor(
+            summary=SUMMARY, significance=SIGNIFICANCE,
+            strength_of_evidence=EVIDENCE, verdict_reasoning=REASONING,
+            limitations=list(LIMITATIONS),
+        )
+        slot.submit_report(
+            summary="The editor pooled the findings into issues, the first of them the "
+                    "one the code lane checked against the archived pipeline.",
+            limitations=["The verdict is a judgement in words and not a score."],
+        )
+
+    return script
+
+
 def one_run(out: Path, run_dir: Path) -> dict:
-    """Drive the whole run in this process and return what it wrote."""
+    """Run the whole round through the engine and return what it wrote."""
     import peerreviewagents as engine
-    from peerreviewagents.plugin import server
 
     pdf = out / "manuscript.pdf"
     pdf.write_bytes(manuscript())
@@ -385,129 +486,34 @@ def one_run(out: Path, run_dir: Path) -> dict:
 
     # The run is opened with the code beside the paper. The engine takes its own
     # snapshot of the folder into the run, and nothing in the folder is ever
-    # executed or imported: the lane reads it as text.
-    read = engine.scripted_read(pdf, run_dir, title=TITLE, reviewers=REVIEWERS,
-                                arm=ARM, tracks=list(TRACKS), code=str(code))
-    for page in range(1, len(PAGES) + 1):
-        read.view_page(page)
-    read.seal()
-    codes = {row["slot"]: row["claim_code"] for row in read.opened["claim_codes"]}
-    planned = sorted(codes)
-    for slot in ("core-1", "spec-stats", "spec-code", CHECK_SLOT, "editor", "recorder"):
-        if slot not in codes:
-            raise SystemExit(f"the run planned {planned}, which has no {slot} to claim")
-
+    # executed or imported: the lane reads it as text. The Read stage runs the
+    # engine's own reader script, which views every page and seals.
     uids: dict[str, str] = {}
-    for slot, filings in (("core-1", (CORE_FINDING, DROPPED_FINDING)),
-                          ("spec-stats", (STATS_FINDING,)),
-                          ("spec-code", (CODE_FINDING,))):
-        claim = server.claim_agent(slot, codes[slot])
-        refused(claim, f"claim {slot}")
-        token = claim["agent_token"]
-        paper = whole_paper(server, token, slot)
-        if slot == "spec-code":
-            # What the lane does before it concludes anything: find the number
-            # the methods section names, then read the file around the hit. Both
-            # are recorded with the review as what this reviewer opened.
-            found = server.search_code(token, query="FDR_THRESHOLD")
-            refused(found, "search_code")
-            served = server.read_code(token, path=CODE_FINDING["code_path"])
-            refused(served, "read_code")
-            # The data the counts were taken from, which the snapshot lists and
-            # does not copy. Reading one is what fetches it: the small table
-            # comes back whole and the wide one comes back as a head of itself,
-            # which is the pair of facts the published page has to state.
-            for name in (SMALL_DATA, WIDE_DATA):
-                fetched = server.read_code(token, path=name)
-                refused(fetched, f"read_code {name}")
-                if name == WIDE_DATA and not fetched.get("partial"):
-                    raise SystemExit(
-                        f"{name} is meant to be larger than the lane serves "
-                        f"whole, and it came back entire: {sorted(fetched)}"
-                    )
-        for filing in filings:
-            uids[filing["title"]] = file_a_finding(server, token, slot, paper, filing)
-        closed = server.submit_report(
-            token,
-            summary=f"{slot} read the manuscript and filed {len(filings)} finding(s).",
-            limitations=["No code was run."],
-        )
-        refused(closed, f"submit_report {slot}")
-
-    # The code check, which runs before the editor because its verdicts decide
-    # what the editor may group: a finding the code contradicts is out of the
-    # issues, and the engine refuses an editor that puts one in.
-    checker = server.claim_agent(CHECK_SLOT, codes[CHECK_SLOT])
-    refused(checker, f"claim {CHECK_SLOT}")
-    token = checker["agent_token"]
-    queue = server.method_claims(token)
-    refused(queue, "method_claims")
-    queued = {str(row["finding_uid"]) for row in queue["claims"]}
-    for check in CHECKS:
-        title = check["finding"]["title"]
-        uid = uids[title]
-        if uid not in queued:
-            raise SystemExit(
-                f"{title!r} was meant to reach the code check and the queue "
-                f"holds {len(queued)} other finding(s): {queue['claims']}"
-            )
-        if check["verdict"] == "not-shown":
-            extra = {"searches": list(check["searches"])}
-        else:
-            start, end, text = code_slice(check["code_path"], *check["code_lines"])
-            extra = {"code_path": check["code_path"], "code_start_line": start,
-                     "code_end_line": end, "code_quote": text}
-        answered = server.submit_code_check(
-            token, finding_uid=uid, verdict=check["verdict"], note=check["note"], **extra,
-        )
-        refused(answered, f"submit_code_check {check['verdict']}")
-    closed = server.submit_report(
-        token,
-        summary=f"{CHECK_SLOT} read the code behind three findings and answered each one.",
-        limitations=["The code was read and never run."],
-    )
-    refused(closed, f"submit_report {CHECK_SLOT}")
-
-    editor = server.claim_agent("editor", codes["editor"])
-    refused(editor, "claim editor")
-    token = editor["agent_token"]
-    whole_paper(server, token, "editor")
-    batch = [
-        {
-            "name": issue["name"],
-            "severity": issue["severity"],
-            "category": issue["category"],
-            "rank": issue["rank"],
-            "statement": issue["statement"],
-            "members": [uids[title] for title in issue["members"]],
-        }
-        for issue in ISSUES
-    ]
-    submitted = server.submit_issues(token, issues=batch)
-    refused(submitted, "submit_issues")
-    closed = server.submit_editor(
-        token, summary=SUMMARY, significance=SIGNIFICANCE,
-        strength_of_evidence=EVIDENCE, verdict_reasoning=REASONING,
-        limitations=list(LIMITATIONS),
-    )
-    refused(closed, "submit_editor")
-    report = server.submit_report(
-        token,
-        summary="The editor pooled the findings into issues, the first of them the "
-                "one the code lane checked against the archived pipeline.",
-        limitations=["The verdict is a judgement in words and not a score."],
-    )
-    refused(report, "submit_report editor")
-
-    recorder = server.claim_agent("recorder", codes["recorder"])
-    refused(recorder, "claim recorder")
-    written = server.write_review(recorder["agent_token"])
-    refused(written, "write_review")
+    scripts = {
+        "core-1": reviewer_script((CORE_FINDING, DROPPED_FINDING), uids),
+        "spec-stats": reviewer_script((STATS_FINDING,), uids),
+        "spec-code": reviewer_script((CODE_FINDING,), uids, reads_code=True),
+        CHECK_SLOT: code_check_script(uids),
+        "editor": editor_script(uids),
+    }
+    review = engine.scripted_review(pdf, run_dir, scripts, title=TITLE,
+                                    reviewers=REVIEWERS, arm=ARM,
+                                    tracks=list(TRACKS), code=str(code))
+    # Every seat this fixture scripted has to be a seat the arm planned, or the
+    # script was written for a slot that no longer exists and the run would
+    # quietly be the default review instead. The recorder is not in this list
+    # because it is not a seat: it writes the review in the engine's own
+    # process.
+    ran = list(review.ran)
+    for slot in scripts:
+        if slot not in ran:
+            raise SystemExit(f"the run ran {ran}, which has no {slot} in it")
+    verdict = review.slot("editor").last("submit_editor")
 
     # What the folder reads as, from the engine's own reader rather than from the
     # paths this script would guess. `read_run` is what the publish path reads a
     # run with, so a fixture that reader refuses fails here instead of in a check.
-    reading = engine.read_run(str(run_dir))
+    reading = review.read()
     block = reading.get("code") or {}
     if not block.get("reviewed"):
         raise SystemExit(f"the run does not say it reviewed any code: {block}")
@@ -515,13 +521,13 @@ def one_run(out: Path, run_dir: Path) -> dict:
         "run": str(run_dir),
         "pdf": str(pdf),
         "code": str(code),
-        "slots": planned,
+        "slots": ran,
         "status": reading["status"],
         "publishable": reading["publishable"],
         "reasons": reading["not_publishable_reasons"],
-        "issues": closed["issues"],
-        "required": closed["required_changes"],
-        "suggestions": closed["suggestions"],
+        "issues": verdict["issues"],
+        "required": verdict["required_changes"],
+        "suggestions": verdict["suggestions"],
         "code_commit": block.get("commit", ""),
         "code_branch": block.get("branch", ""),
         "code_files": block.get("files_in_snapshot", 0),

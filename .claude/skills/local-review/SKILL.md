@@ -229,8 +229,8 @@ Five rules, and none of them bends:
    The bundle carries the link, the commit and those lines. Do not paste code
    into the pull request or into your report to the user.
 
-There is no `--provider`, no single `--model` and no policy flag. Engine 0.10
-gives every slot a model of its own, and four flags move that plan:
+There is no `--provider`, no single `--model` and no policy flag. The engine
+gives every slot a model of its own, and five flags move that plan:
 
 - `--reviewer-models` takes `A,B,C`, the list the core reviewers are drawn
   from, in order, with reviewer `i` taking the `i`-th and wrapping round. The
@@ -239,8 +239,11 @@ gives every slot a model of its own, and four flags move that plan:
   default is `claude-sonnet-5-5`.
 - `--editor-model` takes one id, the model the editor runs. The default is
   `claude-fable-5-2`.
-- `--recorder-model` takes one id, the model the recorder runs for ingest, the
-  ledger and the write-up. The default is `claude-haiku-5-5`.
+- `--reader-model` takes one id, the model that reads the manuscript against
+  its page images before any reviewer sees it, repairing the equations and
+  tables the converter garbled and describing the figures. The default is
+  `claude-sonnet-5-5`. There is no recorder model to set: the engine records
+  the run in its own process, with no model behind it.
 - `--citation-worker-model` takes one id, the model every citation worker runs.
   The default is `claude-haiku-5-5`, and
   `PEERREVIEW_CITATION_WORKER_MODEL` sets the same thing from the environment.
@@ -264,7 +267,7 @@ peerreview review \
   --reviewer-models claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5 \
   --specialist-model claude-sonnet-5-5 \
   --editor-model claude-fable-5-2 \
-  --recorder-model claude-haiku-5-5 \
+  --reader-model claude-sonnet-5-5 \
   --citation-workers 4 \
   --citation-worker-model claude-haiku-5-5
 ```
