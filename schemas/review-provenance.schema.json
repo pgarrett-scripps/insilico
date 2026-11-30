@@ -62,9 +62,9 @@
           }
         },
         "plugin": {
-          "$comment":"The plugin is what reviews the paper in 0.9, so the record names it by its bytes rather than by its version. Two runs can both say plugin-two-track-v1 over different agent prompts, and the fingerprint settles which ran. workflow_sha256 is the hash of the one file that decides which agents run in what order. matches_installed_plugin is present when the plugin installed on the publishing machine could be hashed and compared.",
+          "$comment":"The plugin is what reviews the paper, so the record names it by its bytes rather than by its version. Two runs can both say plugin-two-track-v1 over different agent prompts, and three numbers settle which ran. fingerprint is the plugin the session loaded, agents is the agent definitions each seat was told to work from, and orchestrator_sha256 is the hash of the one module that decides which seats run in what order. An engine before 0.10 held that decision in a workflow file and the record named that file's hash under workflow_sha256, which no published bundle carries, so there is one name for the fact and it names the file that holds it now. matches_installed_plugin and matches_installed_agents are present when what is installed on the publishing machine could be hashed and compared.",
           "type": "object",
-          "required": ["fingerprint", "workflow_sha256", "workflow_version"],
+          "required": ["fingerprint", "agents", "orchestrator_sha256", "workflow_version"],
           "properties": {
             "fingerprint": {
               "type": "object",
@@ -76,11 +76,24 @@
                 "source": { "enum": ["run_manifest", "installed_engine"] }
               }
             },
-            "workflow_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "agents": {
+              "$comment":"The fingerprint over the agent definitions the run loaded, which is what each seat was told to do. Taken over the same manifest and in the same shape as the plugin's own.",
+              "type": "object",
+              "required": ["algorithm", "file_count", "sha256", "source"],
+              "properties": {
+                "algorithm": { "const": "sha256" },
+                "file_count": { "type": "integer", "minimum": 1 },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "source": { "enum": ["run_manifest", "installed_engine"] }
+              }
+            },
+            "orchestrator_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
             "workflow_version": { "type": "string", "minLength": 1 },
             "finding_schema_version": { "type": "string" },
-            "matches_installed_plugin": { "type": "boolean" }
-          }
+            "matches_installed_plugin": { "type": "boolean" },
+            "matches_installed_agents": { "type": "boolean" }
+          },
+          "additionalProperties": false
         },
         "transport": {
           "$comment":"paid_api_key_used is a const rather than a boolean. A record that needs to say true is not a local subscription run and does not belong in this shape. The claim the block makes is deliberately narrow: not that an account of a particular kind paid, since 0.9 reads no authentication status and this schema will not hold a guess, but that a real Claude Code session started, loaded the engine's plugin and connected its MCP server, and ran with no API key in its environment.",
@@ -140,7 +153,31 @@
               "assigned_model": { "type": "string", "minLength": 1 },
               "agent_type": { "type": "string" },
               "state": { "type": "string" },
-              "tokens": { "type": "integer", "minimum": 0 },
+              "ending": {
+                "$comment": "How the seat's turn ended, in the engine's own words: answered, no answer, over the token ceiling, out of time, failed or in process. It is published because `state: done` with no findings is the same pair of values for a seat that read the paper and raised nothing and for a seat that was cut off, and only the ending tells them apart.",
+                "type": "string",
+                "minLength": 1
+              },
+              "detail": {
+                "$comment": "The runner's own sentence for that ending, when it wrote one. It is the only place a reader learns why a seat answered nothing, and the engine's wording is kept rather than rephrased.",
+                "type": "string",
+                "minLength": 1
+              },
+              "tokens_cumulative": {
+                "$comment": "Everything this seat spent: every cached and uncached read and every token written, summed over the whole turn.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "tokens_peak_context": {
+                "$comment": "The largest this seat's context ever was, which is the figure an engine before 0.10 recorded as `tokens`. The two are published under their own names, because a reader comparing a running total against a high-water mark would be comparing two different measurements.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "tokens": {
+                "$comment": "Kept for the records older releases wrote, where one ambiguous number stood where the two above stand now. Nothing written by this release publishes it.",
+                "type": "integer",
+                "minimum": 0
+              },
               "findings": { "type": "integer", "minimum": 0 },
               "none_found": { "type": "boolean" }
             }
@@ -281,7 +318,36 @@
               "additionalProperties": { "type": "integer", "minimum": 0 }
             },
             "wall_seconds": { "type": "number", "minimum": 0 },
-            "tokens_total": { "type": "integer", "minimum": 0 },
+            "tokens_cumulative": {
+              "$comment": "What the whole panel spent, summed over every seat and every turn. An engine before 0.10 recorded one number per run under tokens_total and meant something closer to a high-water mark, so the name changed with the meaning rather than putting a step change inside one field. No published bundle carries either name.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "read": {
+              "$comment": "Whether a model read the pages of the paper before the panel saw it. The engine reads a manuscript first: it looks at the page images, rewrites an equation the converter mangled, writes a description under every figure and transcribes a page no text came out of, and then the manuscript is sealed and its line numbers stop moving. reader_failed is the field that changes how the review should be read, because a failed reader leaves the converter's equations in the sealed text and every quotation in the letter is a quotation of that. The engine refuses to publish such a run, so a reader of the site should never meet one, and the field is published anyway: a bundle built by hand, or written by an older release, would otherwise look like a run whose reader did its work. A folder that arrived already sealed has no stage of its own and the block is left out rather than invented.",
+              "type": "object",
+              "required": ["reader_failed", "sealed"],
+              "properties": {
+                "reader_failed": { "type": "boolean" },
+                "sealed": { "type": "boolean" },
+                "reason": {
+                  "$comment": "The engine's sentence for what happened to the stage, carried word for word.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "model": { "type": "string", "minLength": 1 },
+                "attempts": { "type": "integer", "minimum": 0 },
+                "pages": { "type": "integer", "minimum": 0 },
+                "pages_viewed": {
+                  "$comment": "How much of the paper the reader actually opened, against `pages`. It is the number that says a seal was not a reading.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "actions": { "type": "integer", "minimum": 0 },
+                "tool_calls": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            },
             "note": {
               "$comment": "What the engine records when a review was written and the session was blocked afterwards, by a rate limit or a token ceiling that fired after the review was saved. Such a run is complete and publishable, and the note is the one thing that says the session did not end cleanly, so it is published rather than dropped.",
               "type": "string"
@@ -303,6 +369,15 @@
                   "type": "boolean"
                 },
                 "stages_done": { "type": "boolean" },
+                "hosts_reached": {
+                  "$comment": "Whether any lookup reached a host at all. False is the difference between a reference the indexes answered about and one nothing ever asked about: a run with no route to the internet reads could_not_check over every reference, which on its own looks like references that were checked and came back doubtful.",
+                  "type": "boolean"
+                },
+                "unchecked_reason": {
+                  "$comment": "The engine's own sentence for why the resolve stage stopped with rows still owed an attempt, carried word for word beside the tallies it explains.",
+                  "type": "string",
+                  "minLength": 1
+                },
                 "summary": {
                   "$comment": "The engine's one-sentence summary of the ledger, carried in the downloadable record and deliberately not printed on the public page. It bundles every bucket into one sentence, including a count of in-text uses a worker judged as not supported, and an aggregate of that kind reads as a numeric accusation against references nobody names and no specialist confirmed. The page builds its own labelled rows from `counts` instead.",
                   "type": "string"
@@ -403,6 +478,21 @@
                   "type": "array",
                   "items": { "type": "string", "minLength": 1 }
                 }
+              },
+              "additionalProperties": false
+            },
+            "code_check": {
+              "$comment": "How much of the code check happened. The answers themselves are published in the issues document, where the letter's account of a thrown-out finding comes from, and this is the smaller question the page asks of the run: did the stage do the work. It is here because of an asymmetry in the publish gate. A failed reader makes a run unpublishable, while a code check that answered nothing at all leaves a run the engine calls complete and publishable, with checked zero and three zeroes in the verdict counts, which is the same table a check that read every finding and agreed with all of them would leave. silent is a seat that was handed the code and the findings and answered nothing. incomplete with incomplete_reason is a stage that started answering and stopped, in the engine's words. not_checked and over_cap are the findings it never reached, which are left exactly as their reviewers filed them and are neither checked nor cleared. The block is absent for a run that was handed no code, where there was no stage to report on, which is not the same as a stage that reported nothing.",
+              "type": "object",
+              "required": ["silent", "incomplete"],
+              "properties": {
+                "silent": { "type": "boolean" },
+                "incomplete": { "type": "boolean" },
+                "incomplete_reason": { "type": "string", "minLength": 1 },
+                "checked": { "type": "integer", "minimum": 0 },
+                "not_checked": { "type": "integer", "minimum": 0 },
+                "over_cap": { "type": "integer", "minimum": 0 },
+                "cap": { "type": "integer", "minimum": 0 }
               },
               "additionalProperties": false
             }

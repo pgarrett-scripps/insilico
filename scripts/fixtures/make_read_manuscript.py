@@ -131,6 +131,41 @@ NOTE = (
 )
 
 
+def read_script(slot) -> None:
+    """The reader's seat, as a script: everything the record has to say about.
+
+    The slot's methods are the reader's own tools under their own names, so
+    this is the stage a model drives, driven here instead.
+    """
+    # Every page is looked at, because a reader that sealed a manuscript
+    # without viewing the page it rewrote would be a fixture of a stage
+    # nobody wants.
+    slot.view_page(1)
+    slot.reread_piece(
+        slot.find("n total 4 8"),
+        1,
+        [dict(piece) for piece in REREAD],
+        absorb=[slot.find("with {")],
+    )
+    slot.describe_figure(
+        slot.find("Figure 1: The bench"),
+        1,
+        "A photograph of the bench with three widgets in a row.",
+    )
+    slot.merge_equations([slot.find("I = V"), slot.find("/ R")], 1, r"I = V / R", number="(2)")
+    # And a piece added and taken back out, which is the third way a piece
+    # leaves the manuscript and the only one of the three that leaves
+    # nothing of itself behind in another piece.
+    added = slot.add_piece(
+        slot.find("The cohort totals follow it."),
+        "caption",
+        1,
+        text="Table 1: Current by hour.",
+    )
+    slot.withdraw_piece(added.get("piece"))
+    slot.seal(note=NOTE)
+
+
 def seal(out: Path) -> dict:
     """Read the fixture paper with the engine's scripted reader and seal it."""
     out.mkdir(parents=True, exist_ok=True)
@@ -139,36 +174,10 @@ def seal(out: Path) -> dict:
     # The engine is handed an out directory and writes the two folders a run
     # holds under it, the manuscript and the review, which is the same shape
     # `peerreview review` leaves behind. The manuscript folder is the one a
-    # publish is pointed at.
+    # publish is pointed at. The run is over when the call returns: the folder
+    # is written and nothing stays attached to this process.
     folder = out / "run"
-    with peerreviewagents.scripted_read(pdf, folder, CONVERTED) as read:
-        # Every page is looked at, because a reader that sealed a manuscript
-        # without viewing the page it rewrote would be a fixture of a stage
-        # nobody wants.
-        read.view_page(1)
-        read.reread_piece(
-            read.find("n total 4 8"),
-            1,
-            [dict(piece) for piece in REREAD],
-            absorb=[read.find("with {")],
-        )
-        read.describe_figure(
-            read.find("Figure 1: The bench"),
-            1,
-            "A photograph of the bench with three widgets in a row.",
-        )
-        read.merge_equations([read.find("I = V"), read.find("/ R")], 1, r"I = V / R", number="(2)")
-        # And a piece added and taken back out, which is the third way a piece
-        # leaves the manuscript and the only one of the three that leaves
-        # nothing of itself behind in another piece.
-        added = read.add_piece(
-            read.find("The cohort totals follow it."),
-            "caption",
-            1,
-            text="Table 1: Current by hour.",
-        )
-        read.withdraw_piece(added.get("piece"))
-        read.seal(note=NOTE)
+    read = peerreviewagents.scripted_read(pdf, folder, read_script, pieces=CONVERTED)
     base = read.base()
     return {
         "out": str(folder),

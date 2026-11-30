@@ -155,7 +155,7 @@ earlier review of the paper to rule against.
 ## Running a review
 
 ```bash
-# Any interpreter with peerreviewagents 0.9.0 or newer importable. The
+# Any interpreter with peerreviewagents 0.10.0 or newer importable. The
 # `peerreview` console script used below is the one beside it.
 PY=/path/to/.venv/bin/python
 
@@ -165,8 +165,10 @@ $PY scripts/local_review.py prepare --paper 10.1101/2026.03.12.711120 \
 ```
 
 `fingerprint` is the preflight. It prints the engine version, a SHA-256 over the
-engine's own source tree, the same over the plugin that does the reviewing, the
-hash of the review workflow, and the transport record. It calls no model. It
+engine's own source tree, the same over the plugin the session loads, the same
+over the agent definitions the panel is run from, the hash of the orchestrator
+that decides which of them run in what order, and the transport record. It
+calls no model. It
 reports no authentication status, because the engine exposes none: what keeps
 this path free is the plugin starter, which removes `ANTHROPIC_API_KEY` and
 `ANTHROPIC_AUTH_TOKEN` from the environment it hands the session, so no key in
@@ -197,7 +199,7 @@ Both positionals are required and in that order: the manuscript PDF, then the
 folder to write. The engine writes `runs/example/manuscript`, the imported
 paper, and `runs/example/review`, the run. There is no provider flag and no
 policy flag, and Claude Code is the only transport. There is no single model
-flag either, because engine 0.9 gives every slot a model of its own. Five flags
+flag either, because the engine gives every slot a model of its own. Five flags
 on `peerreview review` move that plan, and each has a default the engine prints
 in its own `--help`:
 
@@ -207,8 +209,11 @@ in its own `--help`:
 - `--specialist-model` takes one id, the model every specialist runs. It
   defaults to `claude-sonnet-5-5`.
 - `--editor-model` takes one id. It defaults to `claude-fable-5-2`.
-- `--recorder-model` takes one id, for ingest, the ledger and the write-up. It
-  defaults to `claude-haiku-5-5`.
+- `--reader-model` takes one id, the model that reads the manuscript against
+  its page images before any reviewer sees it. It defaults to
+  `claude-sonnet-5-5`. Nothing sets a recorder model: the engine records the
+  run in its own process, with no model behind it, and the run's agent table
+  says so with the ending `in process` on the recorder row.
 - `--citation-worker-model` takes one id, the model every citation worker runs.
   It defaults to `claude-haiku-5-5`, and the environment variable
   `PEERREVIEW_CITATION_WORKER_MODEL` sets the same thing.
@@ -682,7 +687,7 @@ was 15 model calls, and a desk rejection ended the run before the other 14.
       subscription login and no paid API key. A Claude subscription reports its
       API provider as `firstParty`, which is the subscription route and not a
       paid key
-- [ ] Install an interpreter with `peerreviewagents` 0.9.0 importable
+- [ ] Install an interpreter with `peerreviewagents` 0.10.0 importable
 - [ ] Settings, Pages, Source: **GitHub Actions**
 - [ ] Settings, Actions, Workflow permissions: **Read and write**, and allow PR
       creation

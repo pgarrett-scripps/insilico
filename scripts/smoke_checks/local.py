@@ -722,6 +722,15 @@ PACKAGE = {
     "findings_delivered": 6,
     "findings_submitted": 6,
     "quarantined_findings_count": 0,
+    # The other half of what the guards did, which engine 0.10 counts apart: a
+    # finding the guards refused and the reviewer then submitted again with the
+    # quote the refusal asked for. It is in the review, so it is not one the
+    # run lost, and the two numbers are never added together. It is declared
+    # here because the engine writes it and this fixture has to carry every
+    # field the engine's own document carries. It is not published: the record
+    # says what the review lost, and a count of refusals that were answered
+    # describes the drafting rather than the review a reader is reading.
+    "quarantined_superseded_count": 0,
     "quarantined_findings": [],
     # `None` is what a run given no code writes. This fixture is a manuscript
     # review with no snapshot, so there was no code-check stage at all, and a
@@ -1035,14 +1044,20 @@ EXPECTED_MODEL_PHRASE = (
 )
 
 # The plugin and engine files the run loaded, hashed at the moment it started.
-# `plugin-python/` deliberately does not fall under the `plugin/` prefix, which
-# is what the plugin fingerprint is taken over.
+# Engine 0.10 writes four prefixes and the record takes three numbers off them:
+# `plugin/` is the skills and the plugin manifest the session loaded, `agents/`
+# is the agent definitions each seat was told to work from, and one file under
+# `plugin-python/` is the orchestrator that decides which seats run in what
+# order. `plugin-python/` deliberately does not fall under the `plugin/`
+# prefix, which is what the plugin fingerprint is taken over.
 CODE = {
-    "plugin/workflows/review.js": "1" * 64,
-    "plugin/agents/core-reviewer.md": "2" * 64,
-    "plugin/agents/editor.md": "3" * 64,
-    "engine/starter.py": "4" * 64,
-    "plugin-python/server.py": "5" * 64,
+    "plugin/.claude-plugin/plugin.json": "1" * 64,
+    "plugin/skills/peer-review-manuscript/SKILL.md": "2" * 64,
+    "agents/core-reviewer.md": "3" * 64,
+    "agents/editor.md": "4" * 64,
+    "engine/starter.py": "5" * 64,
+    "plugin-python/orchestrator.py": "6" * 64,
+    "plugin-python/server.py": "7" * 64,
 }
 
 
@@ -1199,17 +1214,16 @@ def _run_transport() -> dict:
 
 
 def _citation_lane(run: Path) -> bool:
-    """Write the citation lane a 0.9 run writes, under `citations/`.
+    """Write the citation lane a run writes, under `citations/`.
 
-    `scripts/fixtures/make_citation_ledger.py` holds the rows of a tiny
-    synthetic manuscript as JSON lines, in the shape `docs/INTEGRATIONS.md`
-    documents, along with the stage record, the lookups cache and the two empty
-    lock sentinels a real lane leaves beside them.
+    `scripts/fixtures/make_citation_ledger.py` builds it by running the
+    engine's own citations lane with no route out, so the table, the stage
+    record, the lookups cache and the two lock sentinels are the files a run
+    leaves rather than this repository's idea of them.
 
-    False means the engine is not importable, which is the bare suite. The rows
-    need no engine to write, but their tallies are read back off them by the
-    engine's own reader, and a lane nothing can count is a lane no record can
-    carry, so the fixture leaves it out rather than typing the numbers in.
+    False means the engine is not importable, which is the bare suite. The lane
+    is the engine's own work, so a suite with no engine has no lane to copy and
+    leaves it out rather than typing the rows in.
     """
     if not engine_is_importable():
         return False
@@ -1237,29 +1251,28 @@ def _citation_counts(run: Path) -> dict:
 
 CITATION_LEDGER_PATH = "citations/ledger.jsonl"
 
-# What the fixture ledger holds, counted by the engine's own reader. Written
-# out rather than computed because the bare suite has no engine to run the
-# writer with, and `check_the_citation_counts_are_the_engines_own` fills a
-# ledger with the engine and compares every number here against it, so nothing
-# in this block can drift away from what 0.9 would really report.
+# What the fixture lane holds, counted by the engine's own reader. Written out
+# rather than computed because the bare suite has no engine to build the lane
+# with, and `check_the_citation_counts_are_the_engines_own` builds it with the
+# engine and compares every number here against it, so nothing in this block
+# can drift away from what the engine would really report.
 #
-# One reference of each state the table can hold: one resolved against
-# Crossref, one whose printed DOI no agency registered, one neither index
-# lists, and one whose lookups never answered. Four in-text uses, three judged
-# and one left owed, so the lane is reported unfinished and the review is
-# published anyway.
+# The lane ran with no route out, which is the fixture the engine's own
+# integration notes name, so the four references printed in the manuscript were
+# never looked up successfully and all four are counted as not checked. That
+# says nothing about whether the works exist, and the two reasons below are
+# what stops a reader reading it as if it did.
 #
-# 0.9.1 tallies five more states off those same rows: references the lookups
-# were never asked about, printed DOIs the reader found damaged and the ones it
-# repaired, and references carrying an abstract or a passage of full text. The
-# rows did not change, so every number the older reader reported is the number
-# it reports now.
+# Four in-text uses, three judged and one left owed by the one worker the run
+# planned, so the lane is reported unfinished and the review is published
+# anyway. Offline the ledger holds no source text for any reference, so "cannot
+# tell" is the only verdict the engine allows, and no use is supported.
 CITATION_COUNTS = {
     "references": 4,
-    "resolved": 1,
-    "not_found": 1,
-    "not_located": 1,
-    "could_not_check": 1,
+    "resolved": 0,
+    "not_found": 0,
+    "not_located": 0,
+    "could_not_check": 4,
     "no_lookup": 0,
     "damaged_dois": 0,
     "repaired_dois": 0,
@@ -1268,18 +1281,18 @@ CITATION_COUNTS = {
     "unresolved": 0,
     "mismatched": 0,
     "retracted": 0,
-    "with_source_text": 1,
-    "with_abstract": 1,
+    "with_source_text": 0,
+    "with_abstract": 0,
     "with_full_text": 0,
     "uses": 4,
     "uses_unmatched": 0,
     "uses_judged": 3,
-    "supported": 1,
+    "supported": 0,
     "partly_supported": 0,
     "not_supported": 0,
-    "cannot_tell": 2,
+    "cannot_tell": 3,
     "uses_unjudged": 1,
-    "lookups": 15,
+    "lookups": 10,
     "unreadable_rows": 0,
 }
 
@@ -1288,21 +1301,31 @@ CITATION_COUNTS = {
 # that are not findings about a reference in with the one that is, and it
 # carries a count of uses the citations specialist did not confirm.
 CITATION_SUMMARY = (
-    "4 references: 1 resolved, 0 with a metadata mismatch, 1 with an unregistered DOI, "
-    "1 not located in either index, 1 could not be checked, 0 never looked up, "
-    "0 retracted. 4 in-text uses, 3 judged (1 supported, 0 partly, 0 not supported, "
-    "2 cannot tell)."
+    "4 references: 0 resolved, 0 with a metadata mismatch, 0 with an unregistered DOI, "
+    "0 not located in either index, 4 could not be checked, 0 never looked up, "
+    "0 retracted. 4 in-text uses, 3 judged (0 supported, 0 partly, 0 not supported, "
+    "3 cannot tell)."
+)
+
+# Whether any lookup reached a host at all, and the engine's sentence for why
+# the resolve stage stopped with rows still owed an attempt. The record carries
+# both beside the tallies, because `could_not_check: 4` on its own reads as
+# four references that were checked and came back doubtful.
+CITATION_HOSTS_REACHED = False
+CITATION_UNCHECKED_REASON = (
+    "no lookup host could be reached — every request failed to connect, so the "
+    "retry gaps were not waited out"
 )
 
 # What the engine says the lane did not settle. These are carried through word
 # for word, because the engine wrote each of them to stop a reader turning a
 # lookup that failed into a claim about the work.
 CITATION_PROBLEMS = [
-    "1 reference(s) could not be checked because the lookups did not answer, "
+    "4 reference(s) could not be checked because the lookups did not answer, "
     "which says nothing about whether they exist",
-    "1 reference(s) are listed in neither Crossref nor Europe PMC, and much of "
-    "the literature is in neither, so this is weak evidence about the references "
-    "themselves",
+    "the reference lookups stopped with 4 row(s) still owed an attempt, "
+    f"{CITATION_UNCHECKED_REASON}, so those rows are counted as unchecked rather "
+    "than answered",
     "1 of 4 in-text citation uses were never judged against the source",
 ]
 
@@ -1313,6 +1336,8 @@ def _citation_record() -> dict:
         "enabled": True,
         "complete": False,
         "stages_done": False,
+        "hosts_reached": CITATION_HOSTS_REACHED,
+        "unchecked_reason": CITATION_UNCHECKED_REASON,
         "counts": dict(CITATION_COUNTS),
         "problems": list(CITATION_PROBLEMS),
         "summary": CITATION_SUMMARY,
@@ -1683,7 +1708,7 @@ def provenance_fixture() -> dict:
         },
         "generator": {
             "kind": local_review.GENERATOR_KIND,
-            "engine": {"name": local_review.ENGINE_PACKAGE, "version": "0.9.0"},
+            "engine": {"name": local_review.ENGINE_PACKAGE, "version": "0.10.0"},
             "engine_fingerprint": {
                 "algorithm": "sha256",
                 "file_count": len(CODE),
@@ -1693,11 +1718,17 @@ def provenance_fixture() -> dict:
             "plugin": {
                 "fingerprint": {
                     "algorithm": "sha256",
-                    "file_count": 3,
+                    "file_count": 2,
                     "sha256": "e" * 64,
                     "source": "run_manifest",
                 },
-                "workflow_sha256": "1" * 64,
+                "agents": {
+                    "algorithm": "sha256",
+                    "file_count": 2,
+                    "sha256": "f" * 64,
+                    "source": "run_manifest",
+                },
+                "orchestrator_sha256": "6" * 64,
                 "workflow_version": WORKFLOW_VERSION,
                 "finding_schema_version": FINDING_SCHEMA,
             },
@@ -1769,11 +1800,17 @@ def _build_arguments(**overrides) -> dict:
         plugin={
             "fingerprint": {
                 "algorithm": "sha256",
-                "file_count": 3,
+                "file_count": 2,
                 "sha256": "e" * 64,
                 "source": "run_manifest",
             },
-            "workflow_sha256": "1" * 64,
+            "agents": {
+                "algorithm": "sha256",
+                "file_count": 2,
+                "sha256": "f" * 64,
+                "source": "run_manifest",
+            },
+            "orchestrator_sha256": "6" * 64,
             "workflow_version": WORKFLOW_VERSION,
             "finding_schema_version": FINDING_SCHEMA,
         },
@@ -2828,8 +2865,21 @@ def check_provenance_is_read_from_the_run() -> None:
             "the editor's own tally was republished instead of the findings in the bundle"
         )
         assert run["wall_seconds"] == 1840.5, f"the wall time was not read from runtime.json: {run}"
-        assert run["tokens_total"] == 412000, f"the token total was not read: {run}"
+        # The run's own figure, under the name the record gives it: everything
+        # the panel spent, not the largest any one context ever was.
+        assert run["tokens_cumulative"] == 412000, f"the spend was not read: {run}"
+        assert "tokens_total" not in run, (
+            f"a cumulative spend was published under the name an older release "
+            f"gave a high-water mark: {run}"
+        )
         assert run["errors"] == [], f"a clean run should record no errors: {run}"
+        # A run that was handed no code had no code check to report on, which
+        # is a different answer from a check that reported nothing, and the
+        # record gives it by leaving the block out rather than by publishing a
+        # stage that never existed with its counts at zero.
+        assert "code_check" not in run, (
+            f"a run with no code publishes a code check that never ran: {run}"
+        )
         assert "directory" not in run, (
             f"a run outside this repository must not be named by its path: {run}"
         )
@@ -2861,16 +2911,30 @@ def check_provenance_is_read_from_the_run() -> None:
         assert len(fingerprint["sha256"]) == 64, f"not a sha256: {fingerprint}"
 
         plugin = local_review.plugin_record(run["engine_source"], run)
-        assert plugin["workflow_sha256"] == "1" * 64, f"the workflow hash was not read: {plugin}"
-        assert plugin["fingerprint"]["file_count"] == 3, (
+        # The orchestrator is the one module that decides which seats run in
+        # what order, which is what the engine's own release moved out of a
+        # workflow file, and its hash is read off the run's manifest.
+        assert plugin["orchestrator_sha256"] == "6" * 64, (
+            f"the orchestrator hash was not read: {plugin}"
+        )
+        assert "workflow_sha256" not in plugin, (
+            f"a record named a file this engine does not have: {plugin}"
+        )
+        assert plugin["fingerprint"]["file_count"] == 2, (
             f"the plugin fingerprint covers the plugin's own files: {plugin['fingerprint']}"
+        )
+        assert plugin["agents"]["file_count"] == 2, (
+            f"the panel fingerprint covers the agent definitions: {plugin['agents']}"
+        )
+        assert plugin["fingerprint"]["sha256"] != plugin["agents"]["sha256"], (
+            "the plugin and the agent definitions are two fingerprints over two trees"
         )
         assert plugin["workflow_version"] == WORKFLOW_VERSION, f"workflow version lost: {plugin}"
 
         # Two runs can both say plugin-two-track-v1 and have run different agent
-        # files, so a manifest with no workflow file cannot be published.
+        # files, so a manifest with no orchestrator cannot be published.
         for why, (code, record) in {
-            "no workflow file": ({"plugin/agents/editor.md": "3" * 64}, run),
+            "no orchestrator file": ({"agents/editor.md": "3" * 64}, run),
             "no workflow version": (dict(CODE), {}),
         }.items():
             try:
@@ -3593,7 +3657,10 @@ def check_a_finished_run_that_endorses_nothing_is_a_review() -> None:
                     # the last value, and a review that raised nothing is an accept.
                     "--decision", "accept",
                 )
-            assert code == 0, f"a review that raised nothing should publish, got exit {code}"
+            assert code == 0, (
+                f"a review that raised nothing should publish, got exit {code}: "
+                f"{out.getvalue()}"
+            )
             # The one sentence the three documents owe a reader of such a
             # review, and it is the same sentence in all three, built once in
             # `no_findings_note` so the letter, the summary and the page cannot
@@ -4623,7 +4690,7 @@ def check_a_published_record_names_no_local_path() -> None:
         "a DOI URL": "https://www.biorxiv.org/content/10.1101/2026.03.12.711120v1.full.pdf",
         "a DOI": "10.1101/2026.03.12.711120",
         "arithmetic": "the denominator should be n/2 and/or the paired count",
-        "a version range": "0.9.0/0.9.1",
+        "a version range": "0.10.0/0.10.1",
     }
     for why, value in kept.items():
         assert fields({"field": value}) == [], f"{why} was refused as a local path: {value}"
@@ -5847,6 +5914,39 @@ def _engine_imports(path: Path) -> list[tuple[str, tuple[str, ...]]]:
     return [pair for pair in taken if pair[0].split(".")[0] == package]
 
 
+def _engine_attributes(path: Path) -> set[str]:
+    """The names a script takes off the engine module itself, as attributes.
+
+    A script that imports the package whole and calls `engine.scripted_review`
+    is taking a public name as surely as one that imports it by name, and the
+    fixture generators do it that way because they want the package and not a
+    handful of its functions. The module's own aliases are read out of the
+    import statements first, so an attribute of something else is not counted.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    package = local_review.ENGINE_PACKAGE
+    aliases = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == package
+    }
+    if not aliases:
+        return set()
+    return {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id in aliases
+        # `__file__` and its kind belong to every module rather than to this
+        # one, so they are not names the engine exports or could stop
+        # exporting.
+        and not node.attr.startswith("__")
+    }
+
+
 def _engine_public_names(path: Path) -> set[str]:
     """The names a script asks `engine_public` for, which are engine names too.
 
@@ -5879,8 +5979,9 @@ def check_nothing_reaches_into_the_engines_internals() -> None:
     upgrade that renamed a private module broke a check here rather than
     telling us the engine's supported surface had changed. 0.10 exports all of
     them, so there is nothing left to reach for: `plugin_directory`,
-    `claude_code_version`, `review_parser`, `report_parser` and `CLI_COMMANDS`
-    are on `peerreviewagents.__all__` beside `read_run`.
+    `claude_code_version`, `review_parser`, `check_fixes_parser`,
+    `report_parser` and `CLI_COMMANDS` are on `peerreviewagents.__all__` beside
+    `read_run`.
 
     What this proves is that no script went back. Imports are read from the
     syntax of every file under scripts/, the module has to be the package
@@ -5888,20 +5989,15 @@ def check_nothing_reaches_into_the_engines_internals() -> None:
     exports, which is checked against the real `__all__` when the engine is
     importable here.
 
-    One allowance, for one module and the two fixture generators that drive a
-    whole review. `fixtures/make_engine_rounds.py` builds its two run folders,
-    and `fixtures/make_code_round.py` the run that read the code behind the
-    paper, by calling `peerreviewagents.plugin.server`,
-    which is the plugin an agent session calls and not a supported surface. The
-    public way to produce a run folder is `review`, which starts a Claude Code
-    session and spends a subscription on a model, so it is not something a check
-    can run. The alternative is not a public API, it is a run folder typed out
-    by hand, which is the thing that generator exists to replace: a fixture
-    written here can only ever agree with what this repository believes the
-    engine writes. So the private import buys a fixture the engine wrote, the
-    allowance names the one file and the one module, and the check below fails
-    if the allowance ever stops being used, so it cannot quietly cover a file
-    that no longer needs it.
+    There is no allowance any more, and the fixture generators are why. Every
+    one of them used to call the plugin server, a private submodule, because
+    the public way to produce a run folder was `review`, which starts a Claude
+    Code session and spends a subscription on a model. 0.10 exports
+    `scripted_review`, `scripted_read` and `scripted_fix_check`, which run the
+    real orchestrator with a seat's tools called from a script instead of by a
+    model, so a fixture run folder is now something the engine's own supported
+    surface builds. Nothing under scripts/ may import a private engine module,
+    the generators included.
     """
     root = Path(local_review.__file__).resolve().parent
     package = local_review.ENGINE_PACKAGE
@@ -5911,17 +6007,12 @@ def check_nothing_reaches_into_the_engines_internals() -> None:
         + sorted((root / "fixtures").glob("*.py"))
     )
     assert len(sources) > 10, f"the scripts were not found under {root}"
-    assert root / "fixtures" / "make_citation_ledger.py" in sources, (
-        "the fixture generators are scripts too, and the generator that used to "
-        "hold the one allowance is a file this scan has to be reading"
-    )
-
-    # The allowance: these files, this module, this name, and nothing else.
-    allowed_private = {
-        "make_engine_rounds.py": (f"{package}.plugin", ("server",)),
-        "make_code_round.py": (f"{package}.plugin", ("server",)),
-    }
-    used = set()
+    for generator in ("make_citation_ledger.py", "make_engine_rounds.py",
+                      "make_code_round.py", "make_read_manuscript.py"):
+        assert root / "fixtures" / generator in sources, (
+            f"the fixture generators are scripts too, and {generator} drives the "
+            "engine, so it is a file this scan has to be reading"
+        )
 
     private = {}
     names: set[str] = set()
@@ -5929,30 +6020,25 @@ def check_nothing_reaches_into_the_engines_internals() -> None:
         for module, taken in _engine_imports(path):
             if module == package:
                 names.update(taken)
-            elif allowed_private.get(path.name) == (module, taken):
-                # `server` is a module inside the plugin and not a public name,
-                # so it is not one of the names checked against `__all__` below.
-                used.add(path.name)
             else:
                 private.setdefault(path.name, []).append(module)
         names.update(_engine_public_names(path))
-    assert used == set(allowed_private), (
-        "the allowance to import the engine's plugin covers "
-        f"{sorted(set(allowed_private) - used)}, which no longer imports it. An "
-        "allowance nobody uses is one the next file inherits by accident: take it out."
-    )
+        names.update(_engine_attributes(path))
     assert not private, (
         "these scripts import the engine's internals rather than its public "
         f"surface: {private}. Every name 0.10 supports is on {package}.__all__."
     )
     expected = {
         "CLI_COMMANDS",
+        "check_fixes_parser",
         "claude_code_version",
         "plugin_directory",
         "read_citation_ledger",
         "read_run",
         "report_parser",
         "review_parser",
+        "scripted_read",
+        "scripted_review",
     }
     assert expected <= names, (
         "the public names this repository runs on are no longer taken from the "
@@ -7650,14 +7736,17 @@ def check_the_run_fixture_is_a_run_the_engine_could_have_written() -> None:
     count per agent slot. A check that reads a shape the publish path never
     meets proves nothing about publishing.
 
-    Generating these from the plugin server would be better, and it is closed:
-    the writers live on `peerreviewagents.plugin.server`, a private submodule,
-    and `check_nothing_reaches_into_the_engines_internals` refuses an import of
-    one. So the shapes are asserted instead, against the vocabulary the schema
-    and the protocol state, and the two numbers have to agree.
+    The one-flat-folder fixture below is still written here, because the checks
+    that read it need a run with every slot filled, a code lane, a citation
+    lane and a stage ledger, and the published record has to be built from it
+    hundreds of times over in a suite that finishes in seconds. The generators
+    under `scripts/fixtures/` run the engine instead, and the checks that care
+    about the bytes the engine really writes read those. So the shapes here are
+    asserted, against the vocabulary the schema and the protocol state, and the
+    two numbers have to agree.
     """
-    # The arms 0.9 defines, as the schema's own note on `generator.run.arm`
-    # lists them.
+    # The arms the engine defines, as the schema's own note on
+    # `generator.run.arm` lists them.
     arms = {
         "full-two-track",
         "reviewers-only",
@@ -8275,16 +8364,23 @@ def check_the_run_manifests_manuscript_path_never_reaches_a_bundle() -> None:
             )
 
 
-def check_a_published_bundle_carries_no_ledger_and_no_fetched_text() -> None:
+def check_a_published_bundle_carries_no_ledger_and_no_lookup_cache() -> None:
     """Publish a run with a citation lane, and read the whole bundle back.
 
     Two things must not travel. The ledger rows are not published, because a
     row the citations specialist did not read and write up is not a finding and
     printing one would make it look like one. The lookups cache is not
-    published either: it holds abstracts and passages fetched from publishers,
-    the review rests on that text only through the short passage quoted inside
-    a confirmed verdict, and republishing the rest would make this site a
-    mirror of other people's copy.
+    published either: on a run that reached a publisher it holds abstracts and
+    passages fetched from one, the review rests on that text only through the
+    short passage quoted inside a confirmed verdict, and republishing the rest
+    would make this site a mirror of other people's copy.
+
+    The fixture lane ran with no route out, so its cache holds no fetched body
+    at all. What it does hold is the receipt of every request the lane made,
+    one line per URL asked for, and that is the string this check follows: it
+    is in the lane's own folder and it may not be anywhere in the bundle. A
+    cache with bodies in it is the same folder with more in it, and the folder
+    is what the publish path must leave behind.
 
     The counts and the engine's own lines about what the lane did not settle do
     travel, in provenance.json, which is what a reader can act on.
@@ -8295,10 +8391,10 @@ def check_a_published_bundle_carries_no_ledger_and_no_fetched_text() -> None:
         with _published_tree(Path(tmp) / "reviews") as reviews:
             run = _run_directory(Path(tmp) / "run")
             cache = run / "citations" / "lookups"
-            assert any(cache.iterdir()), "the fixture run has to have fetched something"
-            assert make_citation_ledger.FETCHED_PHRASE in "".join(
+            assert any(cache.iterdir()), "the fixture run has to have asked for something"
+            assert make_citation_ledger.LOOKUP_PHRASE in "".join(
                 path.read_text(encoding="utf-8", errors="replace")
-                for path in sorted(cache.iterdir())
+                for path in sorted(cache.rglob("*"))
                 if path.is_file()
             ), "the phrase this check looks for has to be in the run's own cache"
 
@@ -8337,8 +8433,8 @@ def check_a_published_bundle_carries_no_ledger_and_no_fetched_text() -> None:
             for path in sorted(destination.rglob("*")):
                 if path.is_file():
                     text = path.read_text(encoding="utf-8", errors="replace")
-                    assert make_citation_ledger.FETCHED_PHRASE not in text, (
-                        f"{path.name} carries text fetched from a publisher"
+                    assert make_citation_ledger.LOOKUP_PHRASE not in text, (
+                        f"{path.name} carries the lane's own lookups cache"
                     )
                     assert "ledger.jsonl" not in text, (
                         f"{path.name} names a ledger the bundle does not carry"
@@ -8375,28 +8471,35 @@ def _engine_round(out: Path, number: int) -> dict:
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def _plugin_tree(run: Path) -> None:
-    """Record the plugin files a session would have loaded, hashed for real.
+@contextlib.contextmanager
+def _without_plugin_tree(run: Path):
+    """Lift the plugin tree out of a run's manifest, and put it back after.
 
-    The plugin server hashes the engine's modules and its own, and the starter
-    hashes the Claude Code plugin tree it hands the session. Nothing handed this
-    run a plugin tree, because nothing started a session, so the folder carries
-    two thirds of the manifest and the publish path refuses it. The hashes put
-    here are the installed plugin's own bytes, read through the engine's
-    `plugin_directory`, which is what a run started in this environment would
-    have recorded.
+    Engine 0.10 runs the whole panel from one orchestrator inside the process
+    that started it, and that orchestrator records every tree it loaded, so a
+    run the engine wrote already carries the plugin files beside the engine's
+    own and nothing has to be added to it here. An engine before 0.10 started
+    a separate session for the panel, and a scripted run of it recorded two
+    thirds of the manifest, which is what this helper used to fill in.
+
+    What still needs covering is the refusal, because a bundle is worth no more
+    than the code manifest behind it: so the plugin entries are taken out, the
+    publish is asked to refuse the folder, and they are put back exactly as the
+    engine wrote them.
     """
     path = run / "review" / "manifest.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    installed = local_review.installed_code_manifest()
-    manifest["code"].update(
-        {
-            name: value
-            for name, value in installed.items()
-            if name.startswith(local_review.PLUGIN_PREFIX)
-        }
-    )
+    original = path.read_text(encoding="utf-8")
+    manifest = json.loads(original)
+    manifest["code"] = {
+        name: value
+        for name, value in manifest["code"].items()
+        if not name.startswith(local_review.PLUGIN_PREFIX)
+    }
     path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    try:
+        yield
+    finally:
+        path.write_text(original, encoding="utf-8")
 
 
 def _session_evidence(run: Path) -> None:
@@ -8616,16 +8719,19 @@ def check_two_rounds_the_engine_itself_wrote_publish() -> None:
                 plan_kind="review of this draft",
             )
 
-            # The folder as the generator leaves it, refused for the plugin tree
-            # nothing handed it.
-            refusal = _publish_refusal(prepared, run, run / "manuscript")
-            assert "plugin/" in refusal, (
-                f"a run with no plugin tree in its manifest has to be refused for it: {refusal}"
-            )
-            assert not destination.exists(), "a refused publish wrote a bundle anyway"
+            # The same folder with the plugin tree lifted out of its manifest,
+            # refused for the tree that is missing.
+            with _without_plugin_tree(run):
+                refusal = _publish_refusal(prepared, run, run / "manuscript")
+                assert "plugin/" in refusal, (
+                    "a run with no plugin tree in its manifest has to be refused "
+                    f"for it: {refusal}"
+                )
+                assert not destination.exists(), "a refused publish wrote a bundle anyway"
 
-            # And then for the session that never started.
-            _plugin_tree(run)
+            # And then, with the engine's own manifest back, for the session
+            # that never started: these rounds are scripted, so nothing wrote
+            # the two files that say a Claude Code session did.
             refusal = _publish_refusal(prepared, run, run / "manuscript")
             assert "start-up probe" in refusal, (
                 f"a run with no start-up probe has to be refused for it: {refusal}"
@@ -8660,7 +8766,6 @@ def check_two_rounds_the_engine_itself_wrote_publish() -> None:
             later = Path(second["run"])
             reading = json.loads((later / "review" / "issues.json").read_text(encoding="utf-8"))
 
-            _plugin_tree(later)
             _session_evidence(later)
             next_destination = reviews / "2026" / "fixture-paper" / "v2" / "r1"
             printed = io.StringIO()
@@ -8824,7 +8929,6 @@ def check_a_review_of_the_code_behind_the_paper_publishes_what_was_checked() -> 
             f"the engine did not call its own check a check: {checked[0]['basis']}"
         )
 
-        _plugin_tree(run)
         _session_evidence(run)
         with _published_tree(Path(tmp) / "reviews") as reviews:
             destination = reviews / "2026" / "fixture-paper" / "v1" / "r1"
@@ -8969,6 +9073,22 @@ def check_a_review_of_the_code_behind_the_paper_publishes_what_was_checked() -> 
     )
     assert "recorded" not in json.dumps(record), (
         "the published record times each check, which tells a reader nothing"
+    )
+
+    # And the state of the stage, in the provenance record, where the page that
+    # shows the review reads it. The rows above are in the issues document and
+    # the page never opens that, so without this block a check that answered
+    # nothing would reach a reader as a page with nothing on it. The two have
+    # to agree: the state is the same reading of the same stage.
+    state = provenance["generator"]["run"]["code_check"]
+    assert state["silent"] is False and state["incomplete"] is False, (
+        f"a check that answered three findings is published as silent: {state}"
+    )
+    assert (state["checked"], state["not_checked"], state["over_cap"], state["cap"]) == (
+        record["checked"], record["not_checked"], record["over_cap"], record["cap"]
+    ), f"the record and the issues file disagree about the code check: {state}"
+    assert "checks" not in state and "counts" not in state, (
+        f"the provenance record republishes the answers of the check: {state}"
     )
 
     thrown = next(row for row in record["checks"] if row["verdict"] == "contradicted")
@@ -9131,8 +9251,8 @@ ENGINE_BACKED = (
         "a citation worker on another model is a line beside the review, not a gate",
     ),
     (
-        check_a_published_bundle_carries_no_ledger_and_no_fetched_text,
-        "a published bundle carries no ledger row and no fetched publisher text",
+        check_a_published_bundle_carries_no_ledger_and_no_lookup_cache,
+        "a published bundle carries no ledger row and no lookup the lane made",
     ),
     (
         check_the_published_issues_file_is_one_a_reader_can_parse,

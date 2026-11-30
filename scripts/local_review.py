@@ -204,11 +204,18 @@ BILLING_POLICY = "claude-subscription-v1"
 VERIFIED_BY = "run_startup_probe"
 MCP_SERVER_NAME = "peerreview"
 
-# The manifest key holding the workflow the plugin ran. Hashed on its own as
-# well as inside the plugin fingerprint, because it is the one file that decides
-# which agents ran in what order.
-WORKFLOW_FILE = "plugin/workflows/review.js"
+# The manifest prefixes a record fingerprints apart, and the one file inside
+# them that is hashed on its own.
+#
+# `plugin/` is the plugin the session loaded: its manifest, its README and the
+# skills a session opens. `agents/` is the panel itself, one file per agent
+# definition, which is what each seat was told to do. Engine 0.10 runs the
+# panel from one Python orchestrator, so `plugin-python/orchestrator.py` is the
+# file that decides which agents run in what order, and it is hashed on its own
+# the way the workflow file was before it.
 PLUGIN_PREFIX = "plugin/"
+AGENTS_PREFIX = "agents/"
+ORCHESTRATOR_FILE = "plugin-python/orchestrator.py"
 
 
 def digest(data: bytes) -> str:
@@ -389,18 +396,18 @@ def engine_record() -> dict:
 def installed_code_manifest() -> dict:
     """Hash the installed plugin and engine the way a run records them.
 
-    The plugin server writes `{relative path: sha256}` over three trees when a
-    run starts: the plugin it loaded, the engine's Python modules, and the
-    plugin server's own modules. This reproduces that mapping from the installed
-    package, so a run's recorded bytes and the installed bytes can be compared.
-    A mismatch is not an error: a run made from a checkout of the plugin is a
-    real run, and the record says which it was.
+    The plugin server writes `{relative path: sha256}` over four trees when a
+    run starts: the plugin it loaded, the agent definitions it ran, the engine's
+    Python modules, and the plugin server's own modules. This reproduces that
+    mapping from the installed package, so a run's recorded bytes and the
+    installed bytes can be compared. A mismatch is not an error: a run made from
+    a checkout of the plugin is a real run, and the record says which it was.
 
     The plugin tree is where `peerreviewagents.plugin_directory()` says it is,
     which is the engine's own answer and the one the starter passes the
-    session. The two Python trees are read beside the installed package, under
-    the names the server writes them under, so the three keys here and the three
-    keys in a run's manifest mean the same files.
+    session. The agent definitions and the two Python trees are read beside the
+    installed package, under the names the server writes them under, so the four
+    prefixes here and the four in a run's manifest mean the same files.
     """
     why = "the installed plugin cannot be fingerprinted"
     root = Path(engine_module(why).__file__).resolve().parent
@@ -409,6 +416,12 @@ def installed_code_manifest() -> dict:
     for path in sorted(plugin_root.rglob("*")):
         if path.is_file() and "__pycache__" not in path.parts:
             files[PLUGIN_PREFIX + path.relative_to(plugin_root).as_posix()] = digest(
+                path.read_bytes()
+            )
+    agents_root = root / "agents"
+    for path in sorted(agents_root.rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            files[AGENTS_PREFIX + path.relative_to(agents_root).as_posix()] = digest(
                 path.read_bytes()
             )
     for path in sorted((root / "engine").glob("*.py")):
@@ -449,17 +462,25 @@ def plugin_record(code: dict, run: dict) -> dict:
     """The plugin that ran, identified by its own bytes rather than its name.
 
     Two runs can both say `plugin-two-track-v1` and have run different agent
-    files. The plugin fingerprint settles which, and the workflow hash settles
-    which agents ran in what order, since `workflows/review.js` is the file that
-    decides that.
+    files. Three numbers settle which: the plugin fingerprint over the skills
+    and the plugin manifest the session loaded, the panel fingerprint over the
+    agent definitions, which is what each seat was told to do, and the hash of
+    the orchestrator, which is the one module that decides which seats run in
+    what order.
+
+    The orchestrator is where engine 0.10 put that decision. Before it, one
+    workflow file held it and the record carried that file's hash under
+    `workflow_sha256`. No published bundle carries either field, so there is
+    one name for the fact and it names the file that holds it now.
     """
     fingerprint = code_fingerprint(code, "run_manifest", prefix=PLUGIN_PREFIX)
-    workflow = str(_dict(code).get(WORKFLOW_FILE) or "")
-    if not workflow:
+    agents = code_fingerprint(code, "run_manifest", prefix=AGENTS_PREFIX)
+    orchestrator = str(_dict(code).get(ORCHESTRATOR_FILE) or "")
+    if not orchestrator:
         raise CommandError(
-            f"The run manifest records no {WORKFLOW_FILE}, so the record cannot "
-            "say which workflow produced the review. The plugin server writes "
-            "the hash of every plugin file it loaded into manifest.json."
+            f"The run manifest records no {ORCHESTRATOR_FILE}, so the record "
+            "cannot say which orchestrator ran the panel. The plugin server "
+            "writes the hash of every file it loaded into manifest.json."
         )
     workflow_version = str(run.get("workflow_version") or "")
     if not workflow_version:
@@ -469,7 +490,8 @@ def plugin_record(code: dict, run: dict) -> dict:
         )
     return {
         "fingerprint": fingerprint,
-        "workflow_sha256": workflow,
+        "agents": agents,
+        "orchestrator_sha256": orchestrator,
         "workflow_version": workflow_version,
         "finding_schema_version": str(run.get("finding_schema_version") or ""),
     }
@@ -593,10 +615,26 @@ def agent_rows(reading: dict) -> list[dict]:
 
     `read_run` merges the protocol's slots with what the harness observed and
     gives each one a `slot`, `role`, `track`, `model`, `assigned_model`,
-    `attempt`, `tool_calls`, `session_calls`, `tokens`, `state` and `labels`.
-    Two facts the published record wants are not in those rows and are counted
-    here: how many findings a slot delivered, which the findings themselves say,
-    and whether it reported nothing, which the stage ledger says.
+    `attempt`, `tool_calls`, `session_calls`, `state`, `ending`, `detail`, the
+    token fields and `labels`. Two facts the published record wants are not in
+    those rows and are counted here: how many findings a slot delivered, which
+    the findings themselves say, and whether it reported nothing, which the
+    stage ledger says.
+
+    `ending` is how the seat's turn ended in the engine's own words, one of
+    answered, no answer, over the token ceiling, out of time, failed or in
+    process, and `detail` is the runner's sentence for it. They are published
+    because `state: done` and a row with no findings are the same two values for
+    a seat that read the paper and raised nothing and for a seat that was cut
+    off, and only the ending tells them apart.
+
+    Two token numbers travel, under the engine's own names. `tokens_cumulative`
+    is everything the seat spent, every cached and uncached read and every token
+    written, summed over the whole turn. `tokens_peak_context` is the largest
+    its context ever was, which is the figure an engine before 0.10 recorded as
+    `tokens`. The ambiguous `tokens` alias the reading still carries is not
+    published under that name, because a reader comparing it against an older
+    record would be comparing a running total against a high-water mark.
 
     `model` and `assigned_model` are two facts and one is never written in the
     other's place. `assigned_model` is the model the run asked that slot to run,
@@ -637,7 +675,10 @@ def agent_rows(reading: dict) -> list[dict]:
             "model": observed.get("model"),
             "assigned_model": observed.get("assigned_model"),
             "state": observed.get("state"),
-            "tokens": observed.get("tokens"),
+            "ending": observed.get("ending"),
+            "detail": observed.get("detail"),
+            "tokens_cumulative": observed.get("tokens_cumulative"),
+            "tokens_peak_context": observed.get("tokens_peak_context"),
             "findings": delivered.get(slot, 0),
             "none_found": slot in silent,
         }
@@ -645,7 +686,7 @@ def agent_rows(reading: dict) -> list[dict]:
     return sorted(rows, key=lambda row: str(row["slot"]))
 
 
-# The role engine 0.9.0 gives the `cite-1..cite-N` slots of its citation lane.
+# The role the engine gives the `cite-1..cite-N` slots of its citation lane.
 # A worker looks references up and writes rows into the citation ledger. It
 # writes no finding, no track report and no part of the letter, so it is never
 # counted among the agents that reviewed the manuscript, and a worker observed
@@ -725,6 +766,86 @@ def reviewing_agents(agents: list[dict]) -> list[dict]:
     ]
 
 
+def read_record(reading: dict) -> dict:
+    """Whether a model read the pages of the paper before the panel saw it.
+
+    The engine reads a manuscript before any reviewer opens it: a model looks
+    at the page images, rewrites an equation the converter mangled, writes a
+    description under every figure and transcribes a page no text came out of.
+    `read_run` hands back its own account of that stage under `read`, and this
+    is the published form of it.
+
+    `reader_failed` is the one that changes how the review should be read. A
+    reader that failed leaves a sealed manuscript with the converter's
+    equations in it and no description under any figure, and every quotation in
+    the letter is then a quotation of that. The engine refuses to publish such
+    a run, so a reader of the site should never meet one, and the field is
+    published anyway: a bundle that was built by hand, or published from an
+    older release, would otherwise look like a run whose reader did its work.
+
+    `reason` is the engine's sentence for what happened, carried word for word.
+    `pages` against `pages_viewed` is how much of the paper the reader actually
+    opened, which is the number that says a seal was not a reading.
+
+    The reading leaves `read` as `None` for a folder that arrived already
+    sealed, with no stage of its own to report. That is kept as an empty record
+    rather than invented, and the caller leaves the block out.
+    """
+    read = _dict(reading.get("read"))
+    if not read:
+        return {}
+    record: dict = {
+        "reader_failed": bool(read.get("reader_failed")),
+        "sealed": bool(read.get("sealed")),
+    }
+    reason = str(read.get("reason") or "").strip()
+    if reason:
+        record["reason"] = reason
+    model = str(read.get("model") or "").strip()
+    if model:
+        record["model"] = model
+    for key in ("attempts", "pages", "pages_viewed", "actions", "tool_calls"):
+        if isinstance(read.get(key), int) and not isinstance(read.get(key), bool):
+            record[key] = read[key]
+    return record
+
+
+def code_check_state(reading: dict) -> dict:
+    """How much of the code check happened, for the page that shows the review.
+
+    The rows of the check are published inside the issues document, which is
+    where the letter's own account of a thrown-out finding comes from. This is
+    the smaller question the page asks: did that stage do the work, and if not,
+    how much of it did not happen.
+
+    It is the asymmetry that makes the block necessary. A reader that fails
+    leaves a run the engine refuses to publish. A code check that answered
+    nothing at all leaves a run the engine calls complete and publishable, with
+    `checked: 0` and three zeroes in the verdict counts, which is the same
+    table a check that read every finding and agreed with all of them would
+    leave. `silent`, `incomplete` with the engine's own sentence, `not_checked`
+    and `over_cap` are the four values that tell those apart, so they travel
+    with the record rather than only into the issues file.
+
+    Empty for a run that was handed no code, where the engine's own answer is
+    `None` and there was no stage to report on.
+    """
+    record = _dict(reading.get("code_check"))
+    if reading.get("code_check") is None or not record:
+        return {}
+    state: dict = {
+        "silent": bool(record.get("silent")),
+        "incomplete": bool(record.get("incomplete")),
+    }
+    for key in ("checked", "not_checked", "over_cap", "cap"):
+        if isinstance(record.get(key), int) and not isinstance(record.get(key), bool):
+            state[key] = record[key]
+    reason = str(record.get("incomplete_reason") or "").strip()
+    if reason:
+        state["incomplete_reason"] = reason
+    return state
+
+
 def citation_record(reading: dict) -> dict:
     """The state of the run's citation lane, for the published record.
 
@@ -740,6 +861,15 @@ def citation_record(reading: dict) -> dict:
     is useful while a run is going and says nothing a reader of a finished
     review can act on, and leaving it in would put a nested object inside a map
     of tallies where every other value is a number.
+
+    Two values are lifted out of that stage record before it goes, because they
+    are the difference between a reference the lookups answered about and one
+    nothing ever asked about. `hosts_reached` is whether any lookup reached a
+    host at all, and `unchecked_reason` is the engine's sentence for why the
+    resolve stage stopped with rows still owed an attempt. A run with no route
+    to the internet reads `could_not_check: 4` out of four references, which on
+    its own looks like four references that were checked and came back
+    doubtful. These two say it was the network.
 
     `complete` and `stages_done` are promoted out of the counts, because they
     are answers rather than tallies, and they answer different questions: every
@@ -766,6 +896,12 @@ def citation_record(reading: dict) -> dict:
     }
     if isinstance(counts.get("stages_done"), bool):
         record["stages_done"] = counts["stages_done"]
+    resolve = _dict(_dict(counts.get("stages")).get("resolve"))
+    if isinstance(resolve.get("hosts_reached"), bool):
+        record["hosts_reached"] = resolve["hosts_reached"]
+    unchecked = str(resolve.get("unchecked_reason") or "").strip()
+    if unchecked:
+        record["unchecked_reason"] = unchecked
     summary = str(citations.get("summary") or "").strip()
     if summary:
         record["summary"] = summary
@@ -1063,6 +1199,16 @@ def code_check_record(document: dict) -> dict | None:
     the finding the check was about, the verdict, the quoted lines of code that
     decided it and the note written for the authors. The timestamps and the
     engine's own bookkeeping stay in the run folder.
+
+    Three of the block's own values say the stage did less than it was asked
+    to, and they are the reason this record is not just a table of verdicts.
+    `silent` is a seat that was given the code and the findings and answered
+    nothing at all. `incomplete` with `incomplete_reason` is a stage that
+    started answering and stopped, in the engine's words. `not_checked` is how
+    many findings it never reached. Every one of them leaves a run the engine
+    still calls complete and publishable, with `checked: 0` and three zeroes in
+    the counts, which is the same table a run whose code agreed with every
+    finding would leave. These are published so the two are not the same page.
     """
     record = _dict(document.get("code_check"))
     if not document.get("code_check") or not record:
@@ -1083,13 +1229,20 @@ def code_check_record(document: dict) -> dict | None:
             kept["searches"] = searched
         rows.append(kept)
     counts = _dict(record.get("counts"))
-    return {
+    published = {
         "cap": record.get("cap"),
         "checked": record.get("checked"),
+        "not_checked": record.get("not_checked"),
+        "silent": bool(record.get("silent")),
+        "incomplete": bool(record.get("incomplete")),
         "over_cap": record.get("over_cap"),
         "counts": {word: counts.get(word, 0) for word in CODE_CHECK_VERDICTS},
         "checks": rows,
     }
+    reason = str(record.get("incomplete_reason") or "").strip()
+    if reason:
+        published["incomplete_reason"] = reason
+    return published
 
 
 def contradicted_findings(package: dict) -> set[str]:
@@ -1265,16 +1418,31 @@ def run_record(reading: dict) -> dict:
         if track:
             by_track[track] = by_track.get(track, 0) + 1
     put("findings_by_track", by_track)
-    for key in ("wall_seconds", "tokens_total"):
-        if isinstance(runtime.get(key), (int, float)):
-            record[key] = runtime[key]
+    if isinstance(runtime.get("wall_seconds"), (int, float)):
+        record["wall_seconds"] = runtime["wall_seconds"]
+    # The run's whole spend, under the engine's own name for it. From 0.10.0
+    # this is every call's usage added up, cache reads included, which is what
+    # the service bills. Before it, the figure recorded here was the widest
+    # single call any agent held, so the two are different measurements and a
+    # record that called them both `tokens_total` would put a step change into
+    # one series that nobody's spending explains.
+    if isinstance(runtime.get("tokens_total"), (int, float)):
+        record["tokens_cumulative"] = runtime["tokens_total"]
     put("completeness", completeness(reading.get("stages")))
+    # Whether a model read the pages before the panel did, and whether it
+    # failed. Published for every run, because a review of the converter's
+    # reading of a paper and a review of the paper are not the same evidence.
+    put("read", read_record(reading))
     put("citations", citation_record(reading))
     # Whether code was reviewed beside the paper. This one is published for
     # every run and not only for the runs that had code, because `reviewed:
     # false` is the answer a reader of a review of a computational paper needs
     # and an absent block is not that answer.
     put("code", code_record(reading))
+    # And how much of the code check happened. A stage that answered nothing
+    # leaves a run the engine still publishes, so the state travels with the
+    # record rather than only into the issues document.
+    put("code_check", code_check_state(reading))
     record["errors"] = run_errors(reading)
     return record
 
@@ -1282,7 +1450,7 @@ def run_record(reading: dict) -> dict:
 def unfinished_lane_lines(reading: dict) -> set[str]:
     """The problems lines that are unfinished work rather than harm.
 
-    Engine 0.9.0 appends two kinds of line to `problems` after it has already
+    The engine appends two kinds of line to `problems` after it has already
     decided `publishable`, so a run it publishes can carry them: the citation
     lane's own account of what it did not check, and a citation worker slot
     observed running a model family other than the one it was assigned. Neither
@@ -1339,7 +1507,7 @@ def run_errors(reading: dict) -> list[str]:
     in `not_publishable_reasons`, naming how many it held, and those sentences
     are copied in whenever the engine holds a run back for any reason at all.
 
-    Nor is the citation lane's unfinished work. Engine 0.9.0 appends a line to
+    Nor is the citation lane's unfinished work. The engine appends a line to
     `problems` for each citation stage that did not answer and for each
     citation worker that ran another model family, and it appends them after it
     has decided the run publishable, which says plainly that it does not read
@@ -3477,7 +3645,10 @@ def cmd_fingerprint(args: argparse.Namespace) -> int:
         "plugin_fingerprint": code_fingerprint(
             manifest, "installed_engine", prefix=PLUGIN_PREFIX
         ),
-        "workflow_sha256": manifest.get(WORKFLOW_FILE),
+        "agents_fingerprint": code_fingerprint(
+            manifest, "installed_engine", prefix=AGENTS_PREFIX
+        ),
+        "orchestrator_sha256": manifest.get(ORCHESTRATOR_FILE),
         "pdf_text": {
             "program": PDF_TEXT_PROGRAM,
             "required": True,
@@ -4578,10 +4749,10 @@ _DROPPED = object()
 
 # The fields the engine fills with a path on the machine that ran the review,
 # and the only fields in a published artifact this script will alter. Read off
-# engine 0.9 rather than guessed: `peerreviewagents/plugin/server.py` writes the
-# manuscript's absolute path as `pdf` and the loaded plugin's as `plugin_root`
-# into the run manifest, `plugin/starter.py` and `runs.py` write `pdf` as well,
-# and no other engine field holds an absolute path. The remaining names are
+# the engine's own run folders rather than guessed: the run manifest holds the
+# manuscript's absolute path as `pdf` and the loaded plugin's as `plugin_root`,
+# the starter and the run index write `pdf` as well, and no other engine field
+# this pipeline publishes holds an absolute path. The remaining names are
 # fields earlier releases wrote, kept because a run folder from one may still be
 # published, and they are listed here so the list is one place rather than a
 # habit: nothing else in a bundle is a path field, whatever it looks like.
@@ -5286,9 +5457,24 @@ def cmd_publish(args: argparse.Namespace) -> int:
         fingerprint["matches_installed_engine"] = (
             code_fingerprint(installed, "installed_engine")["sha256"] == fingerprint["sha256"]
         )
-        plugin["matches_installed_plugin"] = (
-            installed.get(WORKFLOW_FILE) == plugin["workflow_sha256"]
-        )
+        # Two comparisons rather than one, because they answer two questions a
+        # reader asks separately: whether the plugin the session loaded is the
+        # plugin installed here, and whether the agent definitions each seat
+        # worked from are the ones installed here. The orchestrator needs no
+        # third flag: its hash is published whole, and the fingerprint over the
+        # whole manifest above covers the module it lives in.
+        for field, prefix, recorded in (
+            ("matches_installed_plugin", PLUGIN_PREFIX, plugin["fingerprint"]),
+            ("matches_installed_agents", AGENTS_PREFIX, plugin["agents"]),
+        ):
+            try:
+                here = code_fingerprint(installed, "installed_engine", prefix=prefix)
+            except CommandError:
+                # Nothing installed under that prefix is not a mismatch, it is
+                # a comparison that could not be made, and the record says so
+                # by leaving the field out.
+                continue
+            plugin[field] = here["sha256"] == recorded["sha256"]
 
     agents = agent_rows(reading)
     # The transport is the run's own, read from the start-up probe the engine ran
