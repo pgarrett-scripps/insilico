@@ -695,10 +695,9 @@ def agent_rows(reading: dict) -> list[dict]:
 # The role the engine gives the `cite-1..cite-N` slots of its citation lane.
 # A worker looks references up and writes rows into the citation ledger. It
 # writes no finding, no track report and no part of the letter, so it is never
-# counted among the agents that reviewed the manuscript, and a worker observed
-# running a model family other than its assigned one does not make the run
-# unpublishable. Both facts follow from the same thing: nothing a worker did is
-# quoted in the review.
+# counted among the agents that reviewed the manuscript. The model rule is the
+# same for it as for a reviewer: a worker observed running a model other than its
+# assigned one makes the run unpublishable, and the engine says so.
 CITATION_WORKER_ROLE = "citation-worker"
 
 # The role engine 0.10 gives the slot that reads the manuscript against its own
@@ -807,9 +806,12 @@ def read_record(reading: dict) -> dict:
     reason = str(read.get("reason") or "").strip()
     if reason:
         record["reason"] = reason
-    model = str(read.get("model") or "").strip()
-    if model:
-        record["model"] = model
+    # What ran and what was asked for, each only where the engine has it. A
+    # reader whose model was not observed keeps the plan and no observation.
+    for key in ("model", "assigned_model"):
+        model = str(read.get(key) or "").strip()
+        if model:
+            record[key] = model
     for key in ("attempts", "pages", "pages_viewed", "actions", "tool_calls"):
         if isinstance(read.get(key), int) and not isinstance(read.get(key), bool):
             record[key] = read[key]
@@ -1456,33 +1458,22 @@ def run_record(reading: dict) -> dict:
 def unfinished_lane_lines(reading: dict) -> set[str]:
     """The problems lines that are unfinished work rather than harm.
 
-    The engine appends two kinds of line to `problems` after it has already
-    decided `publishable`, so a run it publishes can carry them: the citation
-    lane's own account of what it did not check, and a citation worker slot
-    observed running a model family other than the one it was assigned. Neither
-    is a thing that went wrong with the review, and the engine's own
-    instruction is to show them beside the findings and not to gate on them.
+    The engine appends the citation lane's own account of what it did not check
+    to `problems` after it has already decided `publishable`, so a run it
+    publishes can carry those lines. They are not a thing that went wrong with
+    the review, and the engine's own instruction is to show them beside the
+    findings and not to gate on them. They are taken from
+    `citations['problems']`, where the engine repeats them.
 
-    The citation lines are taken from `citations['problems']`, where the engine
-    repeats them. The worker lines are found by their slot: the engine writes
-    each one as `<slot> was assigned ... but ran ...`, so a line whose first
-    word is one of this run's citation worker slots is one of them. Matching the
-    slot rather than the sentence means a reworded engine message is still
-    recognised, and a reviewer slot's substitution line is still an error here,
-    which it has to be: that one does make the run unpublishable.
+    A line about a model is never one of these. Any slot that ran a model other
+    than its assigned one, a citation worker included, makes the run
+    unpublishable, so that line is an error like any other.
     """
-    lines = {
+    return {
         str(p).strip()
         for p in _list(_dict(reading.get("citations")).get("problems"))
         if str(p).strip()
     }
-    workers = set(citation_workers(reading.get("agents")))
-    if workers:
-        for problem in _list(reading.get("problems")):
-            text = str(problem).strip()
-            if text and text.split(" ", 1)[0] in workers:
-                lines.add(text)
-    return lines
 
 
 def run_errors(reading: dict) -> list[str]:
@@ -1514,10 +1505,9 @@ def run_errors(reading: dict) -> list[str]:
     are copied in whenever the engine holds a run back for any reason at all.
 
     Nor is the citation lane's unfinished work. The engine appends a line to
-    `problems` for each citation stage that did not answer and for each
-    citation worker that ran another model family, and it appends them after it
-    has decided the run publishable, which says plainly that it does not read
-    them as harm. Filing them here would publish "4 references could not be
+    `problems` for each citation stage that did not answer, and it appends them
+    after it has decided the run publishable, which says plainly that it does
+    not read them as harm. Filing them here would publish "4 references could not be
     checked because the lookups did not answer" as something that went wrong
     with the review, when what it describes is work the lane did not get to.
     They are published as the lane's own state instead, in `citations`, and
@@ -2874,7 +2864,12 @@ def render_read_stage(ingest: dict) -> list[str]:
         return []
     lines = ["## What a model wrote", ""]
     if read.get("read"):
-        model = str(read.get("reader_model") or "an unnamed model")
+        model = str(read.get("reader_model") or "")
+        if not model:
+            planned = str(read.get("reader_model_assigned") or "")
+            model = "a model the run did not record" + (
+                f" (the plan asked for {planned})" if planned else ""
+            )
         viewed = read.get("pages_viewed")
         pages = read.get("pages")
         counted = ""
@@ -3087,7 +3082,11 @@ def render_read_stage(ingest: dict) -> list[str]:
 AI_READ_FIELDS = (
     "read",
     "reason",
+    # The model observed reading the pages, and the one the plan asked for. The
+    # first is left out when no model was observed, so the second is what says
+    # which model was meant to read them. It is never copied into the first.
     "reader_model",
+    "reader_model_assigned",
     "reader_slot",
     "attempt",
     "pages",
@@ -3205,6 +3204,10 @@ def read_stage_record(manifest: dict) -> dict:
         name: account[name] for name in AI_READ_FIELDS if account.get(name) is not None
     }
     record["read"] = bool(account.get("read"))
+    # A model that was not observed is absent rather than an empty name.
+    for name in ("reader_model", "reader_model_assigned"):
+        if not str(record.get(name) or "").strip():
+            record.pop(name, None)
     # The note travels only where there is one. The engine writes the key on
     # every seal and leaves it empty when the reader filed nothing, and an empty
     # note published as a field reads as a model that had nothing to say about
@@ -3495,7 +3498,7 @@ def build_provenance(
         # beside it the model each slot was asked to run. Two fields because
         # they are two facts: `models` was observed and `assigned_models` is the
         # plan, a slot can be missing from the first while the plan for it
-        # stands in the second, and a slot that ran a different family is a run
+        # stands in the second, and a slot that ran a different model is a run
         # the engine refuses rather than a record that quietly reconciles them.
         # The site reads exactly these fields when it says what wrote each
         # report and what was asked for.
@@ -5264,9 +5267,9 @@ def require_complete_run(run_dir: Path, run: dict, reading: dict | None = None) 
     # The arm replaces 0.8's mode and policy, and there is no single model to
     # require: 0.9 assigns one per slot and records the plan beside what ran.
     # What has to be recorded is which arm ran, on which transport, under which
-    # workflow. A slot that ran a different model family from the one it was
-    # assigned is not checked here either, and deliberately so: the engine puts
-    # that in `not_publishable_reasons`, and the refusal below prints its words.
+    # workflow. A slot that ran a model other than the one it was assigned is not
+    # checked here either, and deliberately so: the engine puts that in
+    # `not_publishable_reasons`, and the refusal below prints its words.
     missing = [field for field in ("arm", "provider", "workflow_version") if not run.get(field)]
     if missing:
         raise CommandError(

@@ -65,8 +65,8 @@ CORE_SLOTS = ("core-1", "core-2", "core-3")
 # while the identity still lists them. Two is enough to prove a map that
 # counts reviewers does not grow when the lane does.
 CITATION_WORKERS = ("cite-1", "cite-2")
-SONNET = "claude-sonnet-5-5"
-OPUS = "claude-opus-5-5"
+SONNET = "claude-sonnet-5-6"
+OPUS = "claude-opus-5-6"
 HAIKU = "claude-haiku-5-5"
 FABLE = "claude-fable-5-2"
 # The models 0.9 hands out when nothing asks for anything else: the core
@@ -5295,6 +5295,7 @@ def check_a_written_bundle_carries_no_local_path() -> None:
 READER_ACCOUNT = {
     "read": True,
     "reader_model": OPUS,
+    "reader_model_assigned": OPUS,
     "reader_slot": "reader",
     "attempt": 1,
     "pages": 4,
@@ -5458,6 +5459,22 @@ def check_a_bundle_says_which_lines_a_model_wrote() -> None:
             read = ingest["ai_read"]
             assert read["read"] is True and read["reader_model"] == OPUS, (
                 f"the model that read the pages was not published: {read}"
+            )
+            assert read["reader_model_assigned"] == OPUS, (
+                f"the model the reader was assigned was not published: {read}"
+            )
+            # A session that named no model leaves the observation unknown. The
+            # record drops it, keeps the plan, and the page says which is which.
+            unseen = local_review.read_stage_record(
+                {"ai_read": dict(READER_ACCOUNT, reader_model=None)}
+            )
+            assert "reader_model" not in unseen, (
+                f"a model nobody observed was published: {unseen}"
+            )
+            assert unseen["reader_model_assigned"] == OPUS, f"the plan was lost: {unseen}"
+            said = "\n".join(local_review.render_read_stage({"ai_read": unseen}))
+            assert f"a model the run did not record (the plan asked for {OPUS})" in said, (
+                f"the page does not say the reader's model is unknown: {said}"
             )
             assert read["pages_viewed"] == 4, f"what the reader looked at was dropped: {read}"
             assert [row["page"] for row in read["lost_pages"]] == [4], (
@@ -7883,8 +7900,31 @@ def check_the_page_keeps_the_model_asked_apart_from_the_model_that_ran() -> None
     )
 
 
-def check_a_slot_that_ran_another_model_family_cannot_be_published() -> None:
-    """A substituted model would attribute a report to a model that never wrote it.
+def _run_with_a_slot_on(where: Path, slot: str, observed: str | None) -> Path:
+    """The fixture run, with one slot observed running `observed` instead.
+
+    None is a slot whose session never named its model. The reader is added
+    when it is the one asked for, because the fixture run was given a manuscript
+    that was already sealed.
+    """
+    protocol, runtime = _protocol(), _runtime(TRACKS)
+    if slot == "reader":
+        protocol["models"] = dict(protocol["models"], reader=OPUS)
+        protocol["agents"]["reader"] = {
+            "role": "reader", "attempt": 1, "tool_calls": 11,
+            "assigned_model": OPUS, "allowed_tools": ["Read"],
+        }
+        runtime["agents"].append(
+            {"label": "reader", "state": "complete", "attempt": 1, "agentType": "pra:reader"}
+        )
+    protocol["agents"][slot]["model"] = observed
+    [row] = [row for row in runtime["agents"] if row.get("label") == slot]
+    row["model"] = observed
+    return _run_directory(where, **{"protocol.json": protocol, "runtime.json": runtime})
+
+
+def check_a_slot_that_ran_another_model_cannot_be_published() -> None:
+    """A substituted model would attribute work to a model that never did it.
 
     Claude Code answers a model it may not run with a different one rather than
     refusing, and it does that inside the session, after every check that can be
@@ -7894,9 +7934,8 @@ def check_a_slot_that_ran_another_model_family_cannot_be_published() -> None:
     the engine's own sentence naming the slot, what it was asked for and what
     ran.
 
-    A different version of the same family is not a substitution. It is which
-    version that family resolved to on this login, so such a run publishes, and
-    the record still keeps the version observed apart from the one assigned.
+    The rule is the same for the reader and for a citation worker, which write
+    no report, and another version of the assigned model is another model.
     """
     with tempfile.TemporaryDirectory() as tmp:
         clean = _run_directory(Path(tmp) / "clean")
@@ -7906,62 +7945,75 @@ def check_a_slot_that_ran_another_model_family_cannot_be_published() -> None:
             f"{clean_reading['not_publishable_reasons']}"
         )
 
-        def _one_slot_ran(observed: str, where: Path) -> Path:
-            """The same run, with core-1 observed running `observed` instead."""
-            protocol = _protocol()
-            protocol["agents"]["core-1"]["model"] = observed
-            runtime = _runtime(TRACKS)
-            for row in runtime["agents"]:
-                if row.get("label") == "core-1":
-                    row["model"] = observed
-            return _run_directory(
-                where, **{"protocol.json": protocol, "runtime.json": runtime}
+        for slot, asked, ran in (
+            ("core-1", SONNET, OPUS),
+            ("core-1", SONNET, "claude-sonnet-5-5"),
+            ("cite-1", HAIKU, OPUS),
+            ("reader", OPUS, SONNET),
+        ):
+            swapped = _run_with_a_slot_on(Path(tmp) / f"{slot}-{ran}", slot, ran)
+            reading = local_review.engine_reading(swapped)
+            assert not reading["publishable"], (
+                f"the engine has to hold back a run whose {slot} ran {ran}"
+            )
+            reasons = [str(reason).strip() for reason in reading["not_publishable_reasons"]]
+            named = [reason for reason in reasons if reason.startswith(f"{slot} ")]
+            assert named, f"the engine's reasons have to name {slot}: {reasons}"
+            assert asked in named[0] and ran in named[0], (
+                f"the reason has to say what was asked for and what ran: {named[0]}"
             )
 
-        assert _assigned_model("core-1") == SONNET, (
-            "this check reads core-1's plan, so the plan has to be the one it names"
-        )
-        swapped = _one_slot_ran(OPUS, Path(tmp) / "swapped")
-        reading = local_review.engine_reading(swapped)
-        assert not reading["publishable"], (
-            "the engine has to hold back a run whose slot ran another model family"
-        )
-        reasons = [str(reason).strip() for reason in reading["not_publishable_reasons"]]
-        named = [reason for reason in reasons if "core-1" in reason]
-        assert named, f"the engine's reasons have to name the slot: {reasons}"
-        assert SONNET in named[0] and OPUS in named[0], (
-            f"the reason has to say what was asked for and what ran: {named[0]}"
-        )
+            record = local_review.read_run(swapped)
+            assert any(named[0].rstrip(".") in str(line) for line in record["errors"]), (
+                f"the substitution was not recorded as an error: {record['errors']}"
+            )
+            try:
+                local_review.require_complete_run(swapped, record)
+            except local_review.CommandError as error:
+                for reason in reasons:
+                    assert reason.rstrip(".") in str(error), (
+                        f"the refusal has to print the engine's own reason: {error}"
+                    )
+            else:
+                raise AssertionError(f"a run whose {slot} ran {ran} was published")
 
-        try:
-            local_review.require_complete_run(swapped, local_review.read_run(swapped))
-        except local_review.CommandError as error:
-            for reason in reasons:
-                assert reason.rstrip(".") in str(error), (
-                    f"the refusal has to print the engine's own reason: {error}"
-                )
-        else:
-            raise AssertionError(
-                "a run whose slot ran a different model family was published"
+        # A date or a context window on the end of the assigned id names the
+        # same model. It publishes, and the record keeps the id observed.
+        for ending in ("-20261101", "[1m]"):
+            dated = _run_with_a_slot_on(Path(tmp) / f"same{ending}", "core-1", SONNET + ending)
+            reading = local_review.engine_reading(dated)
+            assert reading["publishable"], (
+                f"{SONNET + ending} is the assigned model: {reading['not_publishable_reasons']}"
+            )
+            local_review.require_complete_run(dated, local_review.read_run(dated))
+            rows = {row["slot"]: row for row in local_review.agent_rows(reading)}
+            assert rows["core-1"]["assigned_model"] == SONNET, (
+                f"the plan for core-1 was lost: {rows['core-1']}"
+            )
+            assert rows["core-1"]["model"] == SONNET + ending, (
+                f"what core-1 ran was replaced by its plan: {rows['core-1']}"
             )
 
-        # The same family at another version, which the engine does not call a
-        # substitution. It publishes, and the two fields stay apart in the
-        # record: what ran is the id that was observed, never the planned one.
-        resolved = _one_slot_ran("claude-sonnet-4-5", Path(tmp) / "resolved")
-        resolved_reading = local_review.engine_reading(resolved)
-        assert resolved_reading["publishable"], (
-            "another version of the family a slot was assigned is the version that "
-            f"family resolved to: {resolved_reading['not_publishable_reasons']}"
-        )
-        local_review.require_complete_run(resolved, local_review.read_run(resolved))
-        rows = {row["slot"]: row for row in local_review.agent_rows(resolved_reading)}
-        assert rows["core-1"]["assigned_model"] == SONNET, (
-            f"the plan for core-1 was lost: {rows['core-1']}"
-        )
-        assert rows["core-1"]["model"] == "claude-sonnet-4-5", (
-            f"what core-1 was observed running was replaced by its plan: {rows['core-1']}"
-        )
+
+def check_a_model_nobody_observed_withholds_nothing() -> None:
+    """An unknown model stays unknown, and is not evidence of a substitution."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for slot in ("core-1", "cite-1", "reader"):
+            run = _run_with_a_slot_on(Path(tmp) / slot, slot, None)
+            reading = local_review.engine_reading(run)
+            assert reading["publishable"], (
+                f"{slot} named no model and the run was held back: "
+                f"{reading['not_publishable_reasons']}"
+            )
+            local_review.require_complete_run(run, local_review.read_run(run))
+            assert slot in reading["identity"]["models_unverified"], (
+                f"{slot} is not named among the slots nobody observed: {reading['identity']}"
+            )
+            rows = {row["slot"]: row for row in local_review.agent_rows(reading)}
+            assert not rows[slot].get("model"), (
+                f"the plan was published as what {slot} ran: {rows[slot]}"
+            )
+            assert rows[slot]["assigned_model"], f"the plan for {slot} was lost: {rows[slot]}"
 
 
 def check_the_citation_section_prints_no_charge_nobody_made() -> None:
@@ -8187,70 +8239,6 @@ def check_the_citation_lane_is_read_from_the_runs_own_ledger() -> None:
         )
         assert local_review.read_run(none)["publishable"] is True, (
             "an empty citation lane cannot hold a finished review back"
-        )
-
-
-def check_a_citation_worker_on_another_model_is_not_an_error() -> None:
-    """A worker that ran another family is a line beside the review, not a gate.
-
-    A reviewer slot observed running a model family other than the one it was
-    assigned makes the run unpublishable, because a report would be attributed
-    to a model that did not write it. A citation worker writes no report: it
-    looks a reference up and answers one question about one sentence, and the
-    engine's own answer is to publish the run and say so in `problems`.
-
-    So this path has to carry that line and must not file it under what went
-    wrong, and the run has to publish.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        protocol = _protocol()
-        protocol["agents"]["cite-1"]["model"] = OPUS
-        runtime = _runtime(TRACKS)
-        for row in runtime["agents"]:
-            if row.get("label") == "cite-1":
-                row["model"] = OPUS
-        assert _assigned_model("cite-1") == HAIKU, (
-            "this check reads cite-1's plan, so the plan has to be the one it names"
-        )
-        swapped = _run_directory(
-            Path(tmp) / "swapped",
-            **{"protocol.json": protocol, "runtime.json": runtime},
-        )
-        reading = local_review.engine_reading(swapped)
-        assert reading["publishable"] is True, (
-            f"a worker on another model family held the review back: {reading}"
-        )
-        assert reading["not_publishable_reasons"] == [], (
-            f"the engine gated on a slot that wrote nothing: {reading}"
-        )
-        named = [
-            str(line) for line in reading["problems"] if str(line).split(" ", 1)[0] == "cite-1"
-        ]
-        assert named, f"the engine's line about the worker was lost: {reading['problems']}"
-        assert HAIKU in named[0] and OPUS in named[0], (
-            f"the line has to say what was asked for and what ran: {named[0]}"
-        )
-
-        record = local_review.read_run(swapped)
-        assert record["errors"] == [], (
-            f"a worker's substitution was published as an error: {record['errors']}"
-        )
-        # And the publish path agrees: the run goes out.
-        local_review.require_complete_run(swapped, record)
-        # The same swap in a reviewer slot still refuses, which is what keeps
-        # this allowance about the slots that write nothing.
-        protocol = _protocol()
-        protocol["agents"]["core-1"]["model"] = OPUS
-        runtime = _runtime(TRACKS)
-        for row in runtime["agents"]:
-            if row.get("label") == "core-1":
-                row["model"] = OPUS
-        reviewer = _run_directory(
-            Path(tmp) / "reviewer",
-            **{"protocol.json": protocol, "runtime.json": runtime},
-        )
-        assert not local_review.engine_reading(reviewer)["publishable"], (
-            "a reviewer slot that ran another model family is still refused"
         )
 
 
@@ -8697,14 +8685,12 @@ def check_two_rounds_the_engine_itself_wrote_publish() -> None:
         assert state["state"] == "sealed-by-reader", (
             f"these rounds seal through the Read stage and the engine says otherwise: {state}"
         )
-        # The reader slot of these rounds is the generator, and the name here is
-        # the model the run planned for that slot rather than one that answered:
-        # nothing in this fixture calls a model. What is being checked is that
-        # the engine reports the slot it sealed with and that the name travels,
-        # since a bundle whose reader model went missing would read as a paper
-        # the panel was handed unread.
-        assert state["sealed"] and state["reader_model"], (
-            f"a manuscript the Read stage sealed has to name the reader's model: {state}"
+        # The plan is what every seal has to name. The model observed may be
+        # empty, because a session that never said what it ran on leaves it
+        # unknown, and an unknown model withholds nothing.
+        assert state["sealed"] and state["reader_model_assigned"], (
+            "a manuscript the Read stage sealed has to name the model the reader "
+            f"was assigned: {state}"
         )
 
         with _published_tree(Path(tmp) / "reviews") as reviews:
@@ -8759,6 +8745,22 @@ def check_two_rounds_the_engine_itself_wrote_publish() -> None:
             assert published.is_file(), (
                 f"the first review published no issues file a reader can open: {published}"
             )
+
+            # What each core reviewer said it covered stays in the run folder.
+            # The run has to hold it, or its absence below would prove nothing.
+            covered = {
+                path.name
+                for path in run.rglob("*.json")
+                if path.name in ("report.json", "findings.json")
+                and '"coverage"' in path.read_text(encoding="utf-8")
+            }
+            assert covered == {"report.json", "findings.json"}, (
+                f"the engine recorded no coverage in this run: {sorted(covered)}"
+            )
+            for path in destination.rglob("*.json"):
+                assert '"coverage"' not in path.read_text(encoding="utf-8"), (
+                    f"a reviewer's coverage reached the bundle in {path.name}"
+                )
 
             # The second review of the same paper, which reads the revised
             # draft and nothing of the review above it.
@@ -9239,16 +9241,16 @@ ENGINE_BACKED = (
         "a fact in any spelling refuses the publish and leaves nothing on disk",
     ),
     (
-        check_a_slot_that_ran_another_model_family_cannot_be_published,
-        "a slot that ran another model family is refused in the engine's own words",
+        check_a_slot_that_ran_another_model_cannot_be_published,
+        "any slot that ran another model is refused in the engine's own words",
+    ),
+    (
+        check_a_model_nobody_observed_withholds_nothing,
+        "a model nobody observed is published as unknown and withholds nothing",
     ),
     (
         check_the_citation_lane_is_read_from_the_runs_own_ledger,
         "the citation lane is counted off the ledger the run wrote",
-    ),
-    (
-        check_a_citation_worker_on_another_model_is_not_an_error,
-        "a citation worker on another model is a line beside the review, not a gate",
     ),
     (
         check_a_published_bundle_carries_no_ledger_and_no_lookup_cache,

@@ -207,8 +207,8 @@ function localRecord(overrides = {}) {
           track: "body",
           attempt: 1,
           tool_calls: 18,
-          model: "claude-sonnet-5-5",
-          assigned_model: "claude-sonnet-5-5",
+          model: "claude-sonnet-5-6",
+          assigned_model: "claude-sonnet-5-6",
           state: "done",
           ending: "answered",
           tokens_cumulative: 142000,
@@ -222,8 +222,8 @@ function localRecord(overrides = {}) {
           track: "stats",
           attempt: 1,
           tool_calls: 9,
-          model: "claude-sonnet-5-5",
-          assigned_model: "claude-sonnet-5-5",
+          model: "claude-sonnet-5-6",
+          assigned_model: "claude-sonnet-5-6",
           state: "done",
           ending: "answered",
           tokens_cumulative: 58000,
@@ -237,8 +237,8 @@ function localRecord(overrides = {}) {
           track: "field",
           attempt: 1,
           tool_calls: 2,
-          model: "claude-sonnet-5-5",
-          assigned_model: "claude-sonnet-5-5",
+          model: "claude-sonnet-5-6",
+          assigned_model: "claude-sonnet-5-6",
           state: "done",
           ending: "over the token ceiling",
           detail: "the seat reached its token ceiling before it filed a report",
@@ -252,8 +252,8 @@ function localRecord(overrides = {}) {
           role: "editor",
           attempt: 1,
           tool_calls: 6,
-          model: "claude-sonnet-5-5",
-          assigned_model: "claude-sonnet-5-5",
+          model: "claude-sonnet-5-6",
+          assigned_model: "claude-sonnet-5-6",
           state: "done",
           ending: "answered",
           tokens_cumulative: 71000,
@@ -298,7 +298,7 @@ function localRecord(overrides = {}) {
         finding_schema_version: "review-finding-v4",
         reviewers: 3,
         specialist_tracks: TRACKS,
-        reviewer_models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+        reviewer_models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
         models_unverified: [],
         paper_id: "fixture-paper",
         claude_code_version: "2.1.322",
@@ -338,7 +338,7 @@ function localRecord(overrides = {}) {
         read: {
           reader_failed: false,
           sealed: true,
-          model: "claude-opus-5-5",
+          model: "claude-opus-5-6",
           attempts: 1,
           pages: 4,
           pages_viewed: 4,
@@ -378,15 +378,15 @@ function localRecord(overrides = {}) {
     },
     provider: "claude-code",
     models: {
-      "reviewer-1": "claude-sonnet-5-5",
-      "audit-stats": "claude-sonnet-5-5",
-      editor: "claude-sonnet-5-5",
+      "reviewer-1": "claude-sonnet-5-6",
+      "audit-stats": "claude-sonnet-5-6",
+      editor: "claude-sonnet-5-6",
       recorder: "claude-haiku-5-5",
     },
     assigned_models: {
-      "reviewer-1": "claude-sonnet-5-5",
-      "audit-stats": "claude-sonnet-5-5",
-      editor: "claude-sonnet-5-5",
+      "reviewer-1": "claude-sonnet-5-6",
+      "audit-stats": "claude-sonnet-5-6",
+      editor: "claude-sonnet-5-6",
       recorder: "claude-haiku-5-5",
     },
     decision: "major",
@@ -401,7 +401,8 @@ function localRecord(overrides = {}) {
       base_schema_version: "paper-base-v2",
       ai_read: {
         read: true,
-        reader_model: "claude-opus-5-5",
+        reader_model: "claude-opus-5-6",
+        reader_model_assigned: "claude-opus-5-6",
         reader_slot: "reader",
         attempt: 1,
         pages: 4,
@@ -566,9 +567,23 @@ for (const name of [
   rejects(missing, `a record must say ${name} about the text its panel read`);
 }
 
+// The model observed and the model assigned are two facts. A session that never
+// named its model leaves the first unknown, and the record still names the plan.
+const unobservedReader = localRecord();
+delete unobservedReader.ingest.ai_read.reader_model;
+accepts(unobservedReader, "a reader whose model was not observed is published as unknown");
+
 const unnamedReader = localRecord();
-delete unnamedReader.ingest.ai_read.reader_model;
-rejects(unnamedReader, "a stage that ran must name the model that ran it");
+delete unnamedReader.ingest.ai_read.reader_model_assigned;
+rejects(unnamedReader, "a stage that ran must name the model it was assigned");
+
+const readerRun = localRecord();
+readerRun.generator.run.read = {
+  reader_failed: false,
+  sealed: true,
+  assigned_model: "claude-opus-5-6",
+};
+accepts(readerRun, "the run's own account of the reader may name the plan alone");
 
 // An import nobody read is a publishable state and says so plainly, with no
 // model to name and no lines a model wrote.
@@ -591,7 +606,7 @@ const composedPaper = localRecord();
 composedPaper.ingest.ai_read = {
   read: false,
   reason: "written from an application's own source, which needs no reading",
-  ai_model: "claude-opus-5-5",
+  ai_model: "claude-opus-5-6",
   ai_pieces: 2,
   lost_pages: [],
 };
@@ -758,7 +773,7 @@ rejects(unsourcedPlugin, "the plugin fingerprint must say where it was measured"
 // with their own models. One id at the top would describe a panel that did not
 // sit, and an empty table would say nothing wrote the review.
 const singleModel = localRecord();
-singleModel.model = "claude-sonnet-5-5";
+singleModel.model = "claude-sonnet-5-6";
 rejects(singleModel, "a plugin run must not name one model for the whole panel");
 
 const noModels = localRecord();
@@ -880,7 +895,7 @@ readerFailed.generator.run.read = {
   reader_failed: true,
   sealed: true,
   reason: "the reader ran out of context before it answered for the pages it had viewed",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   attempts: 2,
   pages: 4,
   pages_viewed: 2,
@@ -1004,14 +1019,13 @@ rejects(excused, "a published record must not carry the reason the run stopped")
 
 // `problems` used to mean the same thing and was refused with it. The engine
 // appends to that list after it has already decided the run publishable,
-// so a clean review carries lines about what a lane did not finish: a citation
-// stage the lookups never answered, a worker slot observed on another model
-// family. Refusing them now would refuse the ordinary record, and dropping them
-// would publish a review whose gaps only the generator ever saw.
+// so a clean review carries lines about what a lane did not finish, such as a
+// citation stage the lookups never answered. Refusing them now would refuse the
+// ordinary record, and dropping them would publish a review whose gaps only the
+// generator ever saw.
 const unfinishedLane = localRecord();
 unfinishedLane.generator.run.problems = [
   "1 of 4 in-text citation uses were never judged against the source",
-  "cite-1 was assigned claude-haiku-5-5 but ran claude-opus-5-5: a different model family ran in that slot, so this run did not run the models it records",
 ];
 accepts(unfinishedLane, "what a lane did not finish is published beside the review, not refused");
 
@@ -1228,17 +1242,6 @@ assert.ok(
   !Object.keys(panelRecord.assigned_models).some((slot) => slot.startsWith("cite-")),
   "a citation worker is not named among the models the panel was asked to run",
 );
-
-// And a worker observed on another model family is a line beside the review,
-// which the engine itself decides: it leaves the run publishable and says so in
-// `problems`. The record of such a run has to validate, or this repository
-// would refuse a review the engine released.
-const substitutedWorker = localRecord();
-substitutedWorker.generator.agents.at(-1).model = "claude-opus-5-5";
-substitutedWorker.generator.run.problems = [
-  "cite-1 was assigned claude-haiku-5-5 but ran claude-opus-5-5: a different model family ran in that slot, so this run did not run the models it records",
-];
-accepts(substitutedWorker, "a citation worker on another model does not make a review unpublishable");
 
 // The arm replaces 0.8's mode and review policy, and it is the single name for
 // what the run was asked to do. A record without it cannot say whether three

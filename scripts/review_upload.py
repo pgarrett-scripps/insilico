@@ -33,14 +33,25 @@ BASE = "main"
 TRACKING = f"refs/remotes/origin/{BASE}"
 ROUTE = re.compile(r"docs/reviews/(\d{4})/([a-z0-9][a-z0-9-]*)/v(\d+)/r(\d+)")
 
-# Step 7 of the local-review skill, after the install a new worktree needs. The
-# packages are installed there from the lock on main rather than borrowed from
-# the caller, because a build writes its cache into the packages folder.
+# The packages are installed in the worktree from the lock on main rather than
+# borrowed from the caller, because a build writes its cache into their folder.
 INSTALL = ("npm", "ci", "--no-audit", "--no-fund")
+
+# Everything CI's Pipeline and Site jobs run, in their order, and a check holds
+# the two lists together. CI's runtime job is not here: it installs the locked
+# engine and tests that environment, which no bundle can change.
 CHECKS = (
+    ("python", "scripts/smoke_test.py"),
+    ("python", "scripts/check_review_manifests.py"),
+    ("npm", "run", "check"),
     ("npm", "run", "check:schema"),
+    ("npm", "run", "check:local"),
     ("npm", "run", "check:markdown"),
+    ("npm", "run", "check:attempts"),
     ("npm", "run", "build"),
+    ("npm", "run", "check:pages"),
+    ("npm", "run", "check:punctuation"),
+    ("npm", "run", "check:rendered"),
 )
 
 NOTHING_PUSHED = "Nothing was pushed."
@@ -285,7 +296,11 @@ def run_checks(tree: Path) -> None:
     """The checks a review has to pass before anybody else sees it."""
     for command in (INSTALL, *CHECKS):
         line = " ".join(command)
-        result = attempt(command, tree)
+        if command[0] == "python":
+            command = (sys.executable, *command[1:])
+        # Waived the way CI's Pipeline job waives it, so an editor whose Python
+        # holds no engine can still upload.
+        result = attempt(command, tree, INSILICO_REQUIRE_ENGINE="0")
         if result.returncode:
             output = f"{result.stdout}\n{result.stderr}".strip().splitlines()[-40:]
             print("\n".join(output), file=sys.stderr)

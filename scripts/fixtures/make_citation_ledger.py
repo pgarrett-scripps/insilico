@@ -146,11 +146,9 @@ def worker_script(slot) -> None:
     """The citation worker's seat, as a script: claim the batch, judge most of it.
 
     The worker claims every waiting use in one batch, answers all but the last
-    and stops. The row it leaves is what makes the judge stage unfinished, and
-    the model it passes is what the run records as the worker that ran, since a
-    worker files no report and that call is the only place the run learns it.
+    and stops. The row it leaves is what makes the judge stage unfinished.
     """
-    batch = slot.claim_citation_batch(size=10, model=slot.model)
+    batch = slot.claim_citation_batch(size=10)
     claimed = list(batch.get("rows") or ())
     if len(claimed) <= JUDGED:
         raise SystemExit(

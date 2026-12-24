@@ -211,13 +211,13 @@ in its own `--help`:
 
 - `--reviewer-models` takes `A,B,C`, the list the core reviewers are drawn from
   in order, reviewer `i` taking the `i`-th and wrapping round. It defaults to
-  `claude-sonnet-5-5,claude-opus-5-5,claude-haiku-5-5`.
+  `claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5`.
 - `--specialist-model` takes one id, the model every specialist runs. It
-  defaults to `claude-sonnet-5-5`.
+  defaults to `claude-sonnet-5-6`.
 - `--editor-model` takes one id. It defaults to `claude-fable-5-2`.
 - `--reader-model` takes one id, the model that reads the manuscript against
   its page images before any reviewer sees it. It defaults to
-  `claude-sonnet-5-5`. Nothing sets a recorder model: the engine records the
+  `claude-sonnet-5-6`. Nothing sets a recorder model: the engine records the
   run in its own process, with no model behind it, and the run's agent table
   says so with the ending `in process` on the recorder row.
 - `--citation-worker-model` takes one id, the model every citation worker runs.
@@ -235,11 +235,9 @@ they found in `review/citations/ledger.jsonl`, with the fetched pages cached
 under `review/citations/lookups/`. Two consequences follow for anything that
 reads a run. A worker slot is never counted as a reviewer, which is why
 `models` and `assigned_models` in the published record leave the `cite-N` slots
-out while `generator.agents` keeps their rows. And a worker observed running a
-model family other than the one it was assigned is recorded as a problem rather
-than a reason to withhold the review, because nothing a worker wrote is quoted
-in the review. A reviewer slot in the same position still makes the run
-unpublishable.
+out while `generator.agents` keeps their rows. The model rule does not make that
+distinction: a worker observed running a model other than the one it was
+assigned makes the run unpublishable, exactly as a reviewer or the reader does.
 
 Passing `--citation-workers 0` is a run that checked no reference against an
 index. The page says that in those words, because no lane at all is a different
@@ -297,10 +295,11 @@ $PY scripts/local_review.py upload docs/reviews/2026/example/v1/r1
 ```
 
 `upload` fetches `main`, checks it out in a temporary worktree, puts the bundle
-there, and runs `npm ci`, `npm run check:schema`, `npm run check:markdown` and
-`npm run build` on the result. Then it commits the bundle alone, pushes it as a
-new `review/` branch, opens the pull request and prints the link. The checkout
-it is run from keeps its branch, its index and its uncommitted files. It never
+there, runs `npm ci`, and then runs every check CI's Pipeline and Site jobs run
+on the result. The Locked review runtime job is left to CI, because it installs
+the engine and tests that rather than the bundle. Then it commits the bundle
+alone, pushes it as a new `review/` branch, opens the pull request and prints
+the link. The checkout it is run from keeps its branch, its index and its uncommitted files. It never
 merges. With `--dry-run` it stops after the checks and prints what it would have
 pushed, which includes the name and address on the public commit.
 
@@ -520,21 +519,34 @@ record publishes the two as separate maps, `assigned_models` for the plan and
 `models` for what was observed, and the review page shows both per report. A
 slot nobody was observed running is published as unrecorded and named in
 `models_unverified`, which the page says in one sentence, rather than being
-filled in from the plan. A slot observed running a different model family from
-the one it was asked for makes the whole run unpublishable, and the refusal
-prints the engine's own reason for it.
+filled in from the plan, and it withholds nothing. Any slot observed running a
+model other than the one it was assigned makes the whole run unpublishable, the
+reader and the citation workers included, and the refusal prints the engine's
+own reason for it. Another version of the same model counts as another model.
+Only a date or a `[1m]` ending on the assigned id does not.
+
+The reader's model is published in two places, `generator.run.read` and
+`ingest.ai_read`, each with the model observed and the model assigned as
+separate fields. The observed one is left out when the run did not record it.
+
+A core reviewer's own account of what it covered, the `coverage` key in its
+`report.json` and `findings.json`, stays in the run folder. The bundle does not
+copy it and no page shows it.
 
 ### Checks
 
 ```bash
 python scripts/smoke_test.py          # pipeline and site data contract
 python scripts/check_review_manifests.py
+npm run check                         # site types
 npm run check:schema                  # published provenance against the schema
 npm run check:local                   # the local record validates, a paid one does not
 npm run check:markdown
 npm run check:attempts
 npm run build
-npm run check:punctuation             # after a build, over dist/
+npm run check:pages                   # this and the two below read dist/
+npm run check:punctuation
+npm run check:rendered                # every bundle has a page, no .md link escaped
 ```
 
 None of these touch the network or call a model. `check:local` is the one that
