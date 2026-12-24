@@ -55,6 +55,22 @@ class Request(NamedTuple):
     body: str
 
 
+class Account(NamedTuple):
+    """The GitHub account gh is signed in to, which is who the commit is by."""
+
+    login: str
+    name: str
+    email: str
+
+    def variables(self) -> dict[str, str]:
+        """What git reads an identity from before any configuration of its own."""
+        return {
+            f"GIT_{role}_{field}": value
+            for role in ("AUTHOR", "COMMITTER")
+            for field, value in (("NAME", self.name), ("EMAIL", self.email))
+        }
+
+
 def environment() -> dict[str, str]:
     """The caller's environment, without what would aim git at the caller's index.
 
@@ -73,11 +89,13 @@ def environment() -> dict[str, str]:
     return env
 
 
-def attempt(command: Sequence[str], cwd: Path) -> subprocess.CompletedProcess:
+def attempt(
+    command: Sequence[str], cwd: Path, **variables: str
+) -> subprocess.CompletedProcess:
     """Run one command and hand back whatever happened."""
     try:
         return subprocess.run(
-            list(command), cwd=cwd, env=environment(), capture_output=True,
+            list(command), cwd=cwd, env=environment() | variables, capture_output=True,
             text=True, encoding="utf-8", errors="replace", check=False,
         )
     except FileNotFoundError as error:
@@ -92,8 +110,8 @@ def said(result: subprocess.CompletedProcess, lines: int = 3) -> str:
     return " ".join(" ".join(text.splitlines()[-lines:]).split()) or "it printed nothing"
 
 
-def git(cwd: Path, *arguments: str) -> str:
-    result = attempt(("git", *arguments), cwd)
+def git(cwd: Path, *arguments: str, **variables: str) -> str:
+    result = attempt(("git", *arguments), cwd, **variables)
     if result.returncode:
         raise CommandError(f"git {arguments[0]} failed: {said(result)}")
     return result.stdout.strip()
@@ -115,7 +133,38 @@ def github_repository(repo: Path) -> str:
     )
 
 
-def access_problem(repo: Path, repository: str) -> str | None:
+def signed_in(repo: Path) -> Account:
+    """The active gh account, with the noreply address GitHub gives it.
+
+    The commit is public, so the address on it never comes from this machine.
+    There is no fallback to the local git identity, because that is where a
+    personal or work address would come from.
+    """
+    asked = attempt(("gh", "api", "user"), repo)
+    try:
+        user = json.loads(asked.stdout) if asked.returncode == 0 else {}
+        number, login = user.get("id"), user.get("login")
+    except (ValueError, AttributeError):
+        user, number, login = {}, None, None
+    if (
+        type(number) is not int or number <= 0
+        or not isinstance(login, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", login)
+    ):
+        reason = f": {said(asked).rstrip('.')}" if asked.returncode else ""
+        raise CommandError(
+            "gh did not give the id and login of its active account, and the "
+            f"address on the public commit is made from them{reason}. Fix: run "
+            "`gh auth login`, or set GH_TOKEN to a token of a user account, then "
+            "run upload again."
+        )
+    name = " ".join(str(user.get("name") or "").split())
+    # git refuses a name with nothing but punctuation in it.
+    if not any(character.isalnum() for character in name):
+        name = login
+    return Account(login, name, f"{number}+{login}@users.noreply.github.com")
+
+
+def access_problem(repo: Path, repository: str, login: str) -> str | None:
     """Why the active gh account cannot push here, with the fix, or None."""
     fix = (
         "Fix: run `gh auth switch` to an account with write access, or set "
@@ -124,9 +173,7 @@ def access_problem(repo: Path, repository: str) -> str | None:
     seen = attempt(
         ("gh", "repo", "view", repository, "--json", "viewerPermission"), repo
     )
-    who = attempt(("gh", "api", "user", "--jq", ".login"), repo)
-    account = who.stdout.strip() if who.returncode == 0 else ""
-    account = f"The active gh account {account}" if account else "The active gh account"
+    account = f"The active gh account {login}"
     if seen.returncode:
         reason = said(seen)
         if re.search(r"could not resolve|not found|404", reason, re.I):
@@ -264,14 +311,26 @@ def place(request: Request, tree: Path) -> dict[str, str]:
     return bundle_files(destination)
 
 
-def commit_bundle(request: Request, tree: Path, files: dict[str, str]) -> str:
+def commit_bundle(
+    request: Request, tree: Path, files: dict[str, str], account: Account
+) -> str:
     """Commit the bundle alone, and read the commit back to prove it."""
     # `-f` because an ignore rule on this machine must not drop a file the
     # manifest names. No line ending conversion, because the manifest hashes
     # the bytes as they are.
     git(tree, "-c", "core.autocrlf=false", "add", "-f", "--", request.route)
-    git(tree, "commit", "-m", request.title)
+    # Unsigned, because a signing key belongs to the local identity and can name
+    # its address inside the signature.
+    git(tree, "commit", "--no-gpg-sign", "-m", request.title, **account.variables())
     head = git(tree, "rev-parse", "HEAD")
+    if addresses(tree, head) != {account.email}:
+        raise CommandError(f"The commit does not carry {account.email} as its only address.")
+    # A commit hook on this machine can sign the message with a local address.
+    if git(tree, "log", "-1", "--no-show-signature", "--format=%B", head) != request.title:
+        raise CommandError(
+            "A git hook on this machine changed the commit message, which could "
+            "put a local address in it. Fix: turn that hook off and run upload again."
+        )
     changed = set(changed_paths(tree, "HEAD~1", head))
     if changed != {f"{request.route}/{name}" for name in files}:
         raise CommandError("The commit does not hold exactly the files of this bundle.")
@@ -283,6 +342,12 @@ def commit_bundle(request: Request, tree: Path, files: dict[str, str]) -> str:
         if hashlib.sha256(blob.stdout).hexdigest() != digest:
             raise CommandError(f"git changed the bytes of {name} when it was committed.")
     return head
+
+
+def addresses(tree: Path, *revisions: str) -> set[str]:
+    """Every author and committer address on the last of these commits, as written."""
+    span = revisions if len(revisions) > 1 else ("-1", *revisions)
+    return set(git(tree, "log", "--no-show-signature", "--format=%ae%n%ce", *span).splitlines())
 
 
 def changed_paths(tree: Path, before: str, after: str) -> list[str]:
@@ -302,6 +367,16 @@ def confirm_pushed(tree: Path, route: str, main: str, head: str, branch: str, th
             f"{branch} is already on origin and holds something other than this "
             f"bundle. Fix: look at it, then delete it with `git push origin "
             f"--delete {branch}` and run upload again."
+        )
+    # Another account may have pushed it, so any noreply address will do.
+    if not all(
+        address.endswith("@users.noreply.github.com")
+        for address in addresses(tree, there, f"^{base}")
+    ):
+        raise CommandError(
+            f"{branch} is already on origin with a commit address that is not a "
+            f"GitHub noreply one. Fix: delete it with `git push origin --delete "
+            f"{branch}` and run upload again."
         )
 
 
@@ -358,7 +433,8 @@ def upload(request: Request, repo: Path, *, dry_run: bool = False) -> str:
     )
     try:
         repository = github_repository(repo)
-        problem = access_problem(repo, repository)
+        account = signed_in(repo)
+        problem = access_problem(repo, repository, account.login)
         if problem and not dry_run:
             raise CommandError(problem)
         if problem:
@@ -386,14 +462,14 @@ def upload(request: Request, repo: Path, *, dry_run: bool = False) -> str:
             if dry_run:
                 print(f"\ndry run, {len(files)} file(s) would be pushed to {repository}")
                 print(f"branch   {branch}, cut from {BASE} at {main[:12]}")
-                # The name and address the public commit will carry, without the
-                # time and zone git prints after them.
-                author = git(tree, "var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]
-                print(f"author   {author}")
+                # As git itself will write it on the public commit, without the
+                # time and zone printed after it.
+                author = git(tree, "var", "GIT_AUTHOR_IDENT", **account.variables())
+                print(f"author   {author.rsplit(' ', 2)[0]}, also the committer")
                 print("\n".join(f"file     {request.route}/{name}" for name in sorted(files)))
                 print(f"title    {request.title}\n\n{request.body}")
                 return ""
-            head = commit_bundle(request, tree, files)
+            head = commit_bundle(request, tree, files, account)
             if branch in there:
                 confirm_pushed(tree, request.route, main, head, branch, there[branch])
                 print(f"already  {branch} was pushed by an earlier run")

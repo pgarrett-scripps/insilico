@@ -35,6 +35,10 @@ GITHUB = "https://github.com/example/insilico.git"
 LINK = "https://github.com/example/insilico/pull/7"
 ROUTE = "docs/reviews/2026/fixture/v1/r1"
 ACCOUNT = "fixture-account"
+USER = {"id": 4242, "login": ACCOUNT, "name": "Fixture Person"}
+NOREPLY = f"4242+{ACCOUNT}@users.noreply.github.com"
+# The domain of every address configured on this machine, none of them public.
+LOCAL = "example.org"
 
 STUB_GH = """#!{python}
 import json, pathlib, sys
@@ -48,7 +52,9 @@ if args[:2] == ["repo", "view"]:
         sys.exit("GraphQL: Could not resolve to a Repository with the name 'example/insilico'.")
     print(json.dumps({{"viewerPermission": state["permission"]}}))
 elif args[:2] == ["api", "user"]:
-    print("{account}")
+    if state["user"] is None:
+        sys.exit("To get started with GitHub CLI, please run: gh auth login")
+    print(json.dumps(state["user"]))
 elif args[:2] == ["pr", "list"]:
     print(json.dumps([{{"url": "{link}"}}] if state["open"] else []))
 elif args[:2] == ["pr", "create"]:
@@ -173,11 +179,12 @@ def _desk() -> Iterator[Desk]:
         (root / "bin").mkdir()
         (root / "gh.json").write_text(json.dumps({
             "permission": "WRITE", "open": False, "refuse_create": False, "failing": "",
+            "user": USER,
         }))
         for name, text in (("gh", STUB_GH), ("npm", STUB_NPM)):
             stub = root / "bin" / name
             stub.write_text(text.format(
-                python=sys.executable, root=str(root), account=ACCOUNT, link=LINK
+                python=sys.executable, root=str(root), link=LINK
             ))
             stub.chmod(0o755)
 
@@ -211,6 +218,13 @@ def _desk() -> Iterator[Desk]:
             _git(desk.checkout, "add", "staged.txt")
             (desk.checkout / "README.md").write_text("The journal, half edited.\n")
             (desk.checkout / "untracked.txt").write_text("Nobody added this.\n")
+            # The environment above already names the owner. So does the
+            # configuration, in every place git looks, with signing turned on.
+            for role in ("user", "author", "committer"):
+                _git(desk.checkout, "config", f"{role}.name", "Owner At Work")
+                _git(desk.checkout, "config", f"{role}.email", f"owner@{LOCAL}")
+            _git(desk.checkout, "config", "commit.gpgSign", "true")
+            _git(desk.checkout, "config", "gpg.program", "false")
 
             _write_bundle(desk.bundle)
             local_review.REPO = desk.checkout
@@ -369,10 +383,12 @@ def check_a_dry_run_pushes_nothing() -> None:
         assert status == 0, printed
         assert len(desk.calls("npm")) == 4, "a dry run skipped a check"
         for words in (
-            f"{ROUTE}/summary.md", "review/fixture-v1-r1-", "editor@example.org",
+            f"{ROUTE}/summary.md", "review/fixture-v1-r1-",
+            f"author   Fixture Person <{NOREPLY}>, also the committer",
             "Merging this pull request publishes the review.", "a real upload would stop here",
         ):
             assert words in printed, f"the dry run does not show {words!r}: {printed}"
+        assert LOCAL not in printed, f"the dry run shows a local address: {printed}"
         assert not desk.branches(), "a dry run pushed"
         assert not [c for c in desk.calls("gh") if c[0] == "pr"], "a dry run touched requests"
         assert desk.snapshot() == before, "a dry run changed the checkout"
@@ -454,7 +470,66 @@ def check_a_title_cannot_act_on_the_pull_request() -> None:
         assert "@someone" not in state["body"] and "#12" not in state["body"], first
 
 
+def check_the_commit_never_carries_a_local_address() -> None:
+    # The display name, and the login when there is none git would accept.
+    for name, shown in (("Fixture Person", "Fixture Person"), (None, ACCOUNT), ("...", ACCOUNT)):
+        with _desk() as desk:
+            desk.set(user=USER | {"name": name})
+            status, printed = desk.upload()
+            assert status == 0, printed
+            [branch] = desk.branches()
+            commit = _git(desk.origin, "cat-file", "commit", branch)
+            for role in ("author", "committer"):
+                assert f"\n{role} {shown} <{NOREPLY}> " in commit, f"wrong {role}: {commit}"
+            assert LOCAL not in commit and "gpgsig" not in commit, commit
+
+    # Without an id and a login there is no address, and no local one instead.
+    for user in (None, {}, [], {"login": ACCOUNT}, {"id": 4242}, USER | {"id": "4242"}):
+        with _desk() as desk:
+            desk.set(user=user)
+            _refused(desk, "did not give the id and login", "gh auth login")
+            status, printed = desk.upload("--dry-run")
+            assert status == 2 and "did not give the id and login" in printed, printed
+
+    # A hook runs inside the commit, after the identity was chosen.
+    hooks = {
+        "prepare-commit-msg": f'echo "Signed-off-by: Owner <owner@{LOCAL}>" >> "$1"',
+        "post-commit": (
+            f"test -e ../amended && exit 0\ntouch ../amended\nGIT_AUTHOR_EMAIL=owner@{LOCAL} "
+            "git commit -q --amend --no-edit --no-gpg-sign --reset-author"
+        ),
+    }
+    for name, script in hooks.items():
+        with _desk() as desk:
+            hook = desk.checkout / ".git" / "hooks" / name
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text(f"#!/bin/sh\n{script}\n")
+            hook.chmod(0o755)
+            status, printed = desk.upload()
+            words = "changed the commit message" if "msg" in name else "as its only address"
+            assert status == 2 and words in printed, f"{name}: {printed}"
+            assert "Nothing was pushed." in printed and not desk.branches(), printed
+
+    # A branch with the right files and a local address, left by something else.
+    with _desk() as desk:
+        desk.set(refuse_create=True)
+        desk.upload()
+        [branch] = desk.branches()
+        other = desk.root / "other"
+        _git(desk.root, "clone", "-q", "-b", branch, str(desk.origin), str(other))
+        _git(other, "commit", "-q", "--amend", "--no-edit", "--reset-author")
+        _git(other, "push", "-q", "--force", "origin", branch)
+        desk.set(refuse_create=False)
+        status, printed = desk.upload()
+        assert status == 2 and "not a GitHub noreply one" in printed, printed
+        assert not desk.state()["open"], "a request was opened for a local address"
+
+
 UPLOAD_CHECKS = (
+    (
+        check_the_commit_never_carries_a_local_address,
+        "the commit carries the account's noreply address and never a local one",
+    ),
     (
         check_an_upload_opens_a_request_holding_only_the_bundle,
         "an upload opens a request holding only the bundle and leaves a dirty checkout alone",

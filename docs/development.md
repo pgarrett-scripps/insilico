@@ -302,7 +302,14 @@ there, and runs `npm ci`, `npm run check:schema`, `npm run check:markdown` and
 new `review/` branch, opens the pull request and prints the link. The checkout
 it is run from keeps its branch, its index and its uncommitted files. It never
 merges. With `--dry-run` it stops after the checks and prints what it would have
-pushed, which includes the name and email address on the public commit.
+pushed, which includes the name and address on the public commit.
+
+The commit is by the GitHub account `gh` is signed in to, as author and as
+committer, under its display name and its
+`<id>+<login>@users.noreply.github.com` address. The local git identity is never
+used, so a personal or work address cannot reach the public history. The commit
+is unsigned for the same reason. No option changes this. If `gh` cannot give the
+account's id and login, `upload` refuses before it runs any check.
 
 The repository is public, so the push is the moment a review becomes visible.
 Merging only decides whether the site shows it.

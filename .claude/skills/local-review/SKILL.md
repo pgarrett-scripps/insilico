@@ -405,8 +405,9 @@ This puts the bundle on a fresh copy of `main` in a temporary folder, installs
 the site's packages there and runs `npm run check:schema`,
 `npm run check:markdown` and `npm run build`. It pushes nothing, and it never
 touches this checkout, so the owner's uncommitted work can stay where it is. It
-prints the branch, the files, the pull request text, and the name and email
-address the public commit will carry.
+prints the branch, the files, the pull request text, and the name and address
+the public commit will carry. Those are the display name and the noreply address
+of the GitHub account `gh` is signed in to, never the local git identity.
 
 If a check fails, read the error and report it. Do not edit the bundle, because
 its manifest fixes every byte and an edited bundle is refused. Do not edit the
