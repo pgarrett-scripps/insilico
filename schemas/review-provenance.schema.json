@@ -197,7 +197,7 @@
           }
         },
         "run": {
-          "$comment":"Read through the engine's own reader, never from the prepare step's intentions or the publish flags. What is required here is what a reader needs in order to know how the review was produced and whether it is whole: the arm, the transport, the workflow, the finished state, the engine's publish flag, where the review was read from, who pooled it into issues, the counts of what it asked for, the reviewer count and the stage ledger. Everything else is recorded when the run recorded it and left out otherwise, because a value the run never measured must not appear as a default that looks measured. The property list is closed on purpose, and `cause` is not on it: the engine writes a cause only for a run that stopped, which it never calls publishable, so a bundle carrying one fails here rather than publishing with the explanation of its own failure buried in it. `problems` is a different matter and is allowed, because engine 0.9.0 appends lines there after it has decided publishable: an unfinished citation ledger and a citation worker that ran another model family are both recorded as problems and neither withholds the review. They are published as what the run did not finish, beside the findings, and never folded into errors, which is the list of what went wrong.",
+          "$comment":"Read through the engine's own reader, never from the prepare step's intentions or the publish flags. What is required here is what a reader needs in order to know how the review was produced and whether it is whole: the arm, the transport, the workflow, the finished state, the engine's publish flag, where the review was read from, who pooled it into issues, the counts of what it asked for, the reviewer count and the stage ledger. Everything else is recorded when the run recorded it and left out otherwise, because a value the run never measured must not appear as a default that looks measured. The property list is closed on purpose, and `cause` is not on it: the engine writes a cause only for a run that stopped, which it never calls publishable, so a bundle carrying one fails here rather than publishing with the explanation of its own failure buried in it. `problems` is a different matter and is allowed, because engine 0.9.0 appends lines there after it has decided publishable: an unfinished citation ledger is recorded as a problem and does not withhold the review. Those lines are published as what the run did not finish, beside the findings, and never folded into errors, which is the list of what went wrong.",
           "type": "object",
           "required": [
             "arm",
@@ -335,7 +335,16 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "model": { "type": "string", "minLength": 1 },
+                "model": {
+                  "$comment": "The model observed reading the pages. Left out when the run recorded none, and never filled in from `assigned_model`.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "assigned_model": {
+                  "$comment": "The model the plan gave the reader, which is not evidence that it ran.",
+                  "type": "string",
+                  "minLength": 1
+                },
                 "attempts": { "type": "integer", "minimum": 0 },
                 "pages": { "type": "integer", "minimum": 0 },
                 "pages_viewed": {
@@ -354,7 +363,7 @@
             },
             "errors": { "type": "array", "items": { "type": "string" } },
             "problems": {
-              "$comment": "What the run did not finish, in the engine's own words, for a run it still calls publishable. Engine 0.9.0 appends these after it has decided publishable, so a clean review can carry them: a citation stage that did not answer, and a citation worker slot observed running a model family other than the one it was assigned. They are published beside the findings and they are not errors, because nothing here went wrong with the review. The engine's wording is kept verbatim rather than rephrased, since each of these lines is carefully worded about what it does and does not claim.",
+              "$comment": "What the run did not finish, in the engine's own words, for a run it still calls publishable. Engine 0.9.0 appends these after it has decided publishable, so a clean review can carry them: a citation stage that did not answer. A slot that ran a model other than its assigned one is never among them, because the engine calls that run unpublishable whichever slot it was. They are published beside the findings and they are not errors, because nothing here went wrong with the review. The engine's wording is kept verbatim rather than rephrased, since each of these lines is carefully worded about what it does and does not claim.",
               "type": "array",
               "items": { "type": "string", "minLength": 1 }
             },
@@ -700,6 +709,7 @@
                   "read": { "type": "boolean" },
                   "reason": { "type": "string" },
                   "reader_model": { "type": "string", "minLength": 1 },
+                  "reader_model_assigned": { "type": "string", "minLength": 1 },
                   "reader_slot": { "type": "string", "minLength": 1 },
                   "attempt": { "type": "integer", "minimum": 1 },
                   "pages": { "type": "integer", "minimum": 0 },
@@ -758,14 +768,14 @@
                 "additionalProperties": false,
                 "allOf": [
                   {
-                    "$comment":"A stage that ran has to name the model that ran it. An account saying a model read the paper without saying which model is the one shape of this field nobody can check.",
+                    "$comment":"A stage that ran has to name the model it was assigned. The model observed, `reader_model`, is left out when the session named none, and an account with neither would say a model read the paper and nothing about which.",
                     "if": {
                       "required": ["read"],
                       "properties": { "read": { "const": true } }
                     },
                     "then": {
-                      "required": ["reader_model"],
-                      "properties": { "reader_model": {} }
+                      "required": ["reader_model_assigned"],
+                      "properties": { "reader_model_assigned": {} }
                     }
                   }
                 ]
@@ -827,7 +837,7 @@
             "additionalProperties": { "type": "string", "minLength": 1 }
           },
           "assigned_models": {
-            "$comment":"The model each slot was asked to run, keyed by slot, which is the plan rather than an observation. Required and allowed to be empty: a record has to say what the run asked for or say plainly that it asked for nothing, and a run from before 0.9 assigned no models at all. Where a slot appears in both maps and they disagree on the model family, the engine calls the run unpublishable and publish refuses it, so no published record here can hold a mismatch.",
+            "$comment":"The model each slot was asked to run, keyed by slot, which is the plan rather than an observation. Required and allowed to be empty: a record has to say what the run asked for or say plainly that it asked for nothing, and a run from before 0.9 assigned no models at all. Where a slot appears in both maps and they name different models, the engine calls the run unpublishable and publish refuses it, so no published record here can hold a mismatch.",
             "type": "object",
             "additionalProperties": { "type": "string", "minLength": 1 }
           },

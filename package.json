@@ -23,7 +23,8 @@
     "check:schema": "node scripts/check_review_schema.mjs",
     "check:local": "node scripts/check_local_provenance.mjs",
     "check:pages": "node scripts/check_published_pages.mjs",
-    "check:punctuation": "python3 scripts/check_project_punctuation.py dist"
+    "check:punctuation": "python3 scripts/check_project_punctuation.py dist",
+    "check:rendered": "node scripts/check_rendered_reviews.mjs"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.0",

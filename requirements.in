@@ -13,6 +13,6 @@
 # one is ever regenerated differently the hash stops the install instead of
 # letting a different engine through. To move to a new engine commit, change
 # the sha here and recompile the lock with the command in its header.
-peerreviewagents @ https://github.com/pgarrett-scripps/PeerReviewAgents/archive/894b8d8d0e651582a9eaf0d2e85d93f84d9a468d.tar.gz
+peerreviewagents @ https://github.com/pgarrett-scripps/PeerReviewAgents/archive/d71542ca1d69c9388e71384e18eb3c7295ba884b.tar.gz
 rustypaper==0.2.4
 pyyaml>=6.0

@@ -405,6 +405,7 @@ def reviewer_script(filings: tuple, uids: dict, reads_code: bool = False):
         slot.submit_report(
             summary=f"{slot.slot} read the manuscript and filed {len(filings)} finding(s).",
             limitations=["No code was run."],
+            coverage=slot.coverage(),
         )
 
     return script

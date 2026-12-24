@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import local_review  # noqa: E402
+import review_upload  # noqa: E402
 from smoke_checks.local import (  # noqa: E402
     PAPER,
     READING,
@@ -69,10 +71,11 @@ else:
     sys.exit("the stub does not know: " + " ".join(args))
 """
 
-STUB_NPM = """#!{python}
+# Stands in for npm, and on origin's main for each script upload runs by name.
+STUB_CHECK = """#!{python}
 import json, pathlib, sys
 root = pathlib.Path({root!r})
-line = " ".join(["npm", *sys.argv[1:]])
+line = " ".join([{name!r}, *sys.argv[1:]])
 with (root / "npm.log").open("a") as log:
     log.write(json.dumps([line, str(pathlib.Path.cwd())]) + "\\n")
 if line == json.loads((root / "gh.json").read_text())["failing"]:
@@ -181,10 +184,10 @@ def _desk() -> Iterator[Desk]:
             "permission": "WRITE", "open": False, "refuse_create": False, "failing": "",
             "user": USER,
         }))
-        for name, text in (("gh", STUB_GH), ("npm", STUB_NPM)):
+        for name, text in (("gh", STUB_GH), ("npm", STUB_CHECK)):
             stub = root / "bin" / name
             stub.write_text(text.format(
-                python=sys.executable, root=str(root), link=LINK
+                python=sys.executable, root=str(root), link=LINK, name=name
             ))
             stub.chmod(0o755)
 
@@ -205,7 +208,13 @@ def _desk() -> Iterator[Desk]:
             _git(desk.checkout, "remote", "add", "origin", GITHUB)
             _git(desk.checkout, "config", f"url.{desk.origin}.insteadOf", GITHUB)
             (desk.checkout / "README.md").write_text("The journal.\n")
-            _git(desk.checkout, "add", "README.md")
+            (desk.checkout / "scripts").mkdir()
+            for program, script, *_ in review_upload.CHECKS:
+                if program == "python":
+                    (desk.checkout / script).write_text(STUB_CHECK.format(
+                        python=sys.executable, root=str(root), name=f"python {script}"
+                    ))
+            _git(desk.checkout, "add", "README.md", "scripts")
             _git(desk.checkout, "commit", "-q", "-m", "start")
             _git(desk.checkout, "push", "-q", "origin", "main")
 
@@ -282,8 +291,11 @@ def check_an_upload_opens_a_request_holding_only_the_bundle() -> None:
         # Run in the temporary worktree, in order, and never in the checkout.
         lines, folders = zip(*desk.calls("npm"), strict=True)
         assert lines == (
-            "npm ci --no-audit --no-fund", "npm run check:schema",
-            "npm run check:markdown", "npm run build",
+            "npm ci --no-audit --no-fund", "python scripts/smoke_test.py",
+            "python scripts/check_review_manifests.py", "npm run check",
+            "npm run check:schema", "npm run check:local", "npm run check:markdown",
+            "npm run check:attempts", "npm run build", "npm run check:pages",
+            "npm run check:punctuation", "npm run check:rendered",
         ), lines
         assert all(folder.startswith(str(desk.root / "tmp")) for folder in folders), folders
 
@@ -357,7 +369,10 @@ def check_a_published_review_is_never_changed_by_an_upload() -> None:
 
 
 def check_a_failed_check_stops_the_push_and_a_rerun_finishes() -> None:
-    for failing in ("npm ci --no-audit --no-fund", "npm run check:schema", "npm run build"):
+    for failing in (
+        "npm ci --no-audit --no-fund", "python scripts/check_review_manifests.py",
+        "npm run build", "npm run check:rendered",
+    ):
         with _desk() as desk:
             before = desk.snapshot()
             desk.set(failing=failing)
@@ -374,6 +389,17 @@ def check_a_failed_check_stops_the_push_and_a_rerun_finishes() -> None:
             assert status == 0 and LINK in printed, printed
 
 
+def check_an_upload_runs_the_checks_ci_runs() -> None:
+    """A review that passes here and fails there is a public pull request to fix."""
+    workflow = Path(local_review.__file__).resolve().parent.parent / ".github/workflows/ci.yml"
+    _, _, jobs = workflow.read_text(encoding="utf-8").partition("\n  pipeline:\n")
+    assert "\n  site:\n" in jobs, "CI no longer has the two jobs that check a bundle"
+    in_ci = re.findall(r"^\s+(?:- )?run: (.+)$", jobs, re.MULTILINE)
+    assert in_ci.pop(in_ci.index("npm ci")), in_ci
+    ours = [" ".join(command) for command in review_upload.CHECKS]
+    assert ours == in_ci, f"upload runs {ours} and CI runs {in_ci}"
+
+
 def check_a_dry_run_pushes_nothing() -> None:
     with _desk() as desk:
         before = desk.snapshot()
@@ -381,7 +407,9 @@ def check_a_dry_run_pushes_nothing() -> None:
         desk.set(permission="READ")
         status, printed = desk.upload("--dry-run")
         assert status == 0, printed
-        assert len(desk.calls("npm")) == 4, "a dry run skipped a check"
+        assert len(desk.calls("npm")) == 1 + len(review_upload.CHECKS), (
+            "a dry run skipped a check"
+        )
         for words in (
             f"{ROUTE}/summary.md", "review/fixture-v1-r1-",
             f"author   Fixture Person <{NOREPLY}>, also the committer",
@@ -545,6 +573,10 @@ UPLOAD_CHECKS = (
     (
         check_a_failed_check_stops_the_push_and_a_rerun_finishes,
         "a failed check stops the push, and a rerun after the fix finishes",
+    ),
+    (
+        check_an_upload_runs_the_checks_ci_runs,
+        "an upload runs every check CI runs on a bundle, in the same order",
     ),
     (check_a_dry_run_pushes_nothing, "a dry run runs every check and pushes nothing"),
     (

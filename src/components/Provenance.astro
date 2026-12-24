@@ -260,6 +260,7 @@ const readRecord = runRecord.read || null;
 const readerFailed = readRecord?.reader_failed === true;
 const readReason = String(readRecord?.reason || "").trim();
 const readModel = String(readRecord?.model || "").trim();
+const readAssigned = String(readRecord?.assigned_model || "").trim();
 const readNumber = (key) => (typeof readRecord?.[key] === "number" ? readRecord[key] : null);
 const readPages = readNumber("pages");
 const readPagesViewed = readNumber("pages_viewed");
@@ -607,7 +608,11 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
                 : "read, pages unrecorded"}
         </p>
         <p class="prov__hash">
-          {readModel ? <span class="mono">{readModel}</span> : "a model"}
+          {readModel
+            ? <span class="mono">{readModel}</span>
+            : readAssigned
+              ? <>a model the run did not record (the plan asked for <span class="mono">{readAssigned}</span>)</>
+              : "a model"}
           {readActions !== null
             ? ` made ${readActions} change${readActions === 1 ? "" : "s"} to the converted text`
             : " read the pages"}

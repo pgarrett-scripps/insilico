@@ -235,15 +235,15 @@ gives every slot a model of its own, and five flags move that plan:
 
 - `--reviewer-models` takes `A,B,C`, the list the core reviewers are drawn
   from, in order, with reviewer `i` taking the `i`-th and wrapping round. The
-  default is `claude-sonnet-5-5,claude-opus-5-5,claude-haiku-5-5`.
+  default is `claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5`.
 - `--specialist-model` takes one id, the model every specialist runs. The
-  default is `claude-sonnet-5-5`.
+  default is `claude-sonnet-5-6`.
 - `--editor-model` takes one id, the model the editor runs. The default is
   `claude-fable-5-2`.
 - `--reader-model` takes one id, the model that reads the manuscript against
   its page images before any reviewer sees it, repairing the equations and
   tables the converter garbled and describing the figures. The default is
-  `claude-sonnet-5-5`. There is no recorder model to set: the engine records
+  `claude-sonnet-5-6`. There is no recorder model to set: the engine records
   the run in its own process, with no model behind it.
 - `--citation-worker-model` takes one id, the model every citation worker runs.
   The default is `claude-haiku-5-5`, and
@@ -265,10 +265,10 @@ peerreview review \
   runs/<work> \
   --arm full-two-track \
   --reviewers 3 \
-  --reviewer-models claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5 \
-  --specialist-model claude-sonnet-5-5 \
+  --reviewer-models claude-opus-5-6,claude-sonnet-5-6,claude-haiku-5-5 \
+  --specialist-model claude-sonnet-5-6 \
   --editor-model claude-fable-5-2 \
-  --reader-model claude-sonnet-5-5 \
+  --reader-model claude-sonnet-5-6 \
   --citation-workers 4 \
   --citation-worker-model claude-haiku-5-5
 ```
@@ -280,10 +280,13 @@ What a slot was asked to run and what it was seen running are two different
 facts, and they stay apart the whole way through. `protocol.json` records the
 plan slot by slot, `runtime.json` records what the harness observed, and the
 published record and the review page carry both, per report. A slot nobody was
-observed running reads as unrecorded, never as the model it was assigned. If a
-slot ran a different model family from the one it was asked for, the engine
-reads the run as not publishable, and the publish step refuses it in the
-engine's own words.
+observed running reads as unrecorded, never as the model it was assigned, and
+that alone withholds nothing. If any slot was observed running a model other
+than the one it was assigned, the engine reads the run as not publishable, and
+the publish step refuses it in the engine's own words. That covers the reader
+and the citation workers as well as the reviewers, and a newer or older version
+of the same model is a different model. Only a date or a `[1m]` ending on the
+assigned id is read as the same one.
 
 Then write the readable reports, which costs nothing:
 
@@ -402,10 +405,11 @@ must not be published looking like one.
 ```
 
 This puts the bundle on a fresh copy of `main` in a temporary folder, installs
-the site's packages there and runs `npm run check:schema`,
-`npm run check:markdown` and `npm run build`. It pushes nothing, and it never
-touches this checkout, so the owner's uncommitted work can stay where it is. It
-prints the branch, the files, the pull request text, and the name and address
+the site's packages there and runs every bundle and site check CI runs, the
+build included. The one CI job it leaves to CI is the one that installs the
+locked engine, which tests the environment and not the bundle. Nothing is
+pushed, and it never touches this checkout, so the owner's uncommitted work can
+stay where it is. It prints the branch, the files, the pull request text, and the name and address
 the public commit will carry. Those are the display name and the noreply address
 of the GitHub account `gh` is signed in to, never the local git identity.
 
