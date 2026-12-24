@@ -1,14 +1,15 @@
 ---
 name: local-review
-description: Generate an In Silico peer review locally on a Claude Code subscription and open a branch ready for a pull request. Use when asked to review, referee or run the panel on a preprint given as an arXiv id, a bioRxiv or medRxiv DOI, an archive URL, or a local PDF.
+description: Generate an In Silico peer review locally on a Claude Code subscription and upload it as a pull request. Use when asked to review, referee or run the panel on a preprint given as an arXiv id, a bioRxiv or medRxiv DOI, an archive URL, or a local PDF.
 ---
 
 # Generate a review locally
 
 Produce one review of one preprint with the PeerReviewAgents engine, on this
-machine, on the Claude Code subscription, and leave it on a branch for the
-editor to open as a pull request. Merging that pull request is what publishes
-the review. Nothing here publishes anything.
+machine, on the Claude Code subscription, and upload it as a pull request. The
+route is run, read, decide, publish, upload. The user reads the review, makes
+the decision and says yes to the upload. Merging the pull request is what
+publishes the review on the site, and nothing here merges it.
 
 No paid API key is involved at any point. Engine 0.10 is a Claude Code plugin:
 the review runs as a headless Claude Code session on the signed-in
@@ -393,45 +394,55 @@ the review rests on it only through the short passage quoted inside a verdict,
 and a ledger row the citations specialist never wrote up is not a finding and
 must not be published looking like one.
 
-## Step 7. Check it builds
+## Step 7. Check it, then ask before uploading
 
 ```bash
-npm run check:schema && npm run check:markdown && npm run build
+.venv/bin/python scripts/local_review.py upload \
+  docs/reviews/<year>/<slug>/v<N>/r<M> --dry-run
 ```
 
-All three must pass before you hand anything over. `check:schema` validates the
-new provenance record. If it fails, read the error, fix the record, and do not
-edit the schema to make a bad record pass.
+This puts the bundle on a fresh copy of `main` in a temporary folder, installs
+the site's packages there and runs `npm run check:schema`,
+`npm run check:markdown` and `npm run build`. It pushes nothing, and it never
+touches this checkout, so the owner's uncommitted work can stay where it is. It
+prints the branch, the files, the pull request text, and the name and email
+address the public commit will carry.
 
-## Step 8. Branch and hand over
+If a check fails, read the error and report it. Do not edit the bundle, because
+its manifest fixes every byte and an edited bundle is refused. Do not edit the
+schema to make a bad record pass. If it warns that the GitHub account cannot
+push, give the user the fix it prints. Do not switch accounts for them.
+
+Then show the user the paper, the decision, and the name and address on the
+commit, and ask whether to upload. The repository is public, so pushing makes
+the whole review visible to anyone at once, before any merge, and deleting the
+branch later does not take back what was seen. The decision they gave in step 5
+is not an answer to this question. Do not go on without a yes.
+
+## Step 8. Upload
 
 ```bash
-git checkout -b review/<slug>-$(date +%s)
-git add docs/reviews/<year>/<slug>
-git commit -m "review: <title> (<decision>)"
+.venv/bin/python scripts/local_review.py upload \
+  docs/reviews/<year>/<slug>/v<N>/r<M>
 ```
 
-Stage the bundle by explicit path. Never `git add -A`, never `git add .`: this
-working tree normally holds the owner's uncommitted work, and nothing of theirs
-belongs in a review commit.
+It repeats every check, commits the bundle alone on a new `review/` branch,
+pushes that branch, opens the pull request and prints its link. It refuses a
+rehearsal, a bundle changed after publish wrote it, and an attempt `main`
+already holds. A failure says what reached GitHub and what did not, and running
+the same command again picks up where it stopped.
 
-Do not push and do not open the pull request. Print the branch name, the bundle
-path and the decision, and say that merging the pull request is what publishes
-the review.
+Never merge the pull request. Give the user the link and say that merging it is
+what publishes the review. The bundle stays in this checkout as untracked files,
+so after the merge the user removes that copy before pulling `main`.
 
 ## Step 9. Tell the submission issue
 
 Only once the pull request exists, and only if this paper came off the queue in
-step 1. The editor pushes the branch and opens the request, so ask for its link
-or read it back:
-
-```bash
-gh pr view <branch> --json url
-```
-
-Then comment it on the issue the paper came from, so whoever submitted the paper
-can follow the review from their own issue. Write the comment to a file first,
-three lines, the marker then the link then the sentence:
+step 1. Comment the link step 8 printed on the issue the paper came from, so
+whoever submitted the paper can follow the review from their own issue. Write
+the comment to a file first, three lines, the marker then the link then the
+sentence:
 
 ```
 <!-- insilico-local-review -->
@@ -453,6 +464,8 @@ editor's call, not yours.
 - Never invent the decision. The engine produces findings, severities and an
   advisory judgement, not a verdict. `provenance.generator.decision_source`
   records `human_editor`, and that has to stay true.
+- Never run `upload` without `--dry-run` until the user has said yes to it, and
+  never merge the pull request it opens.
 - Never pass a paid API key, and never set `ANTHROPIC_API_KEY` or
   `OPENROUTER_API_KEY`. If the engine asks for credentials, stop and report it.
 - Never edit a published bundle under `docs/reviews/`. A re-review is a new

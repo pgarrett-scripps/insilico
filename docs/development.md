@@ -33,7 +33,8 @@ src/                      # the site
 scripts/
 ├── fetch_preprint.py     # URL to PDF and metadata
 ├── preview_submission.py # issue metadata and next-review preview
-├── local_review.py       # the current route: prepare, then publish a local run
+├── local_review.py       # the current route: prepare, publish, then upload
+├── review_upload.py      # the git and GitHub half of upload
 ├── review_plan.py        # where a review of a given draft belongs
 ├── review_bundle.py      # writes a bundle the site can render
 ├── check_updates.py      # find reviews whose preprint has changed since
@@ -58,13 +59,18 @@ A review is generated on an editor's own machine and uploaded as a pull request.
 Merging that pull request is what publishes it. Nothing publishes a review on its
 own, and no paid API key is involved at any point.
 
+The route has five steps: run, read, decide, publish, upload. The engine runs
+the review. A person reads it, decides, and attests to both when the bundle is
+written. `upload` then checks the bundle and opens the pull request.
+
 The route is the `local-review` project skill, run inside Claude Code from a
 checkout of this repository. It drives the PeerReviewAgents engine over the
 `claude-code` transport, which shells out to the signed-in `claude` CLI, so the
 run is billed to a subscription rather than metered per token. Reaching the
-engine is the skill's job. `scripts/local_review.py` does the two parts either
-side of it: `prepare` resolves the paper and decides where a review of it
-belongs, and `publish` turns a finished run into a bundle the site can render.
+engine is the skill's job. `scripts/local_review.py` does the parts either side
+of it: `prepare` resolves the paper and decides where a review of it belongs,
+`publish` turns a finished run into a bundle the site can render, and `upload`
+takes that bundle to a pull request.
 
 Two things about this route are deliberate and show up on every page it
 produces.
@@ -281,6 +287,37 @@ Without `--publish` the bundle lands
 under `runs/rehearsal/`, which is git-ignored: a run made to see what a prompt
 change did is a question about the pipeline, and answering it should not add a
 review to someone's paper.
+
+Last, the upload. `publish` prints the folder it wrote, and that folder is the
+only argument:
+
+```bash
+$PY scripts/local_review.py upload docs/reviews/2026/example/v1/r1 --dry-run
+$PY scripts/local_review.py upload docs/reviews/2026/example/v1/r1
+```
+
+`upload` fetches `main`, checks it out in a temporary worktree, puts the bundle
+there, and runs `npm ci`, `npm run check:schema`, `npm run check:markdown` and
+`npm run build` on the result. Then it commits the bundle alone, pushes it as a
+new `review/` branch, opens the pull request and prints the link. The checkout
+it is run from keeps its branch, its index and its uncommitted files. It never
+merges. With `--dry-run` it stops after the checks and prints what it would have
+pushed, which includes the name and email address on the public commit.
+
+The repository is public, so the push is the moment a review becomes visible.
+Merging only decides whether the site shows it.
+
+It refuses a rehearsal, a bundle whose files no longer match its `manifest.json`,
+a bundle moved from the folder it was written to, and an attempt `main` already
+holds. It needs `gh` signed in to an account that can push here, and asks before
+it runs any check. When the account cannot, it names the account and the fix.
+
+The branch is named after the bundle's manifest, so running `upload` again after
+a failure finds what the first run pushed and finishes from there. Every failure
+says whether anything reached GitHub.
+
+After the merge, remove the local copy of the bundle before pulling `main`. Those
+files are untracked here and tracked there, and git refuses to overwrite them.
 
 ### What a published bundle may not name
 

@@ -4,7 +4,7 @@ The hosted panel is gone. A review is now produced on the editor's own machine,
 inside one Claude Code session, and arrives here as a pull request. No paid API
 key exists anywhere in that path, and nothing in this file can create one.
 
-The work splits in two, deliberately:
+The work splits in three, deliberately:
 
 ``prepare`` resolves the paper to a permanent identity, fetches the exact bytes
 of that revision, hashes them, and decides where a review of it would belong. It
@@ -13,7 +13,11 @@ spends nothing and talks to no model.
 ``publish`` reads a finished engine run and writes the bundle: the documents, the
 provenance record, and the manifest. It spends nothing either.
 
-Between the two, the skill runs ``peerreview review``, which starts a Claude Code
+``upload`` takes that bundle to a pull request, from a temporary worktree so the
+checkout it runs in is left alone. It makes the review visible and it does not
+merge it.
+
+Between the first two, the skill runs ``peerreview review``, which starts a Claude Code
 session on the plugin that ships inside the engine. That is the only step that
 costs anything, and keeping it outside this file means no command here can start
 a review by accident.
@@ -50,6 +54,8 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import review_upload  # noqa: E402
+from check_review_manifests import verify as verify_manifest  # noqa: E402
 from fetch_preprint import Preprint, download, resolve  # noqa: E402
 from review_paths import REPO, REVIEW_ISSUES, REVIEWS, ROUND_RECORD, RUNS  # noqa: E402
 from review_plan import (  # noqa: E402
@@ -5661,6 +5667,146 @@ def cmd_publish(args: argparse.Namespace) -> int:
         print(line)
     if not args.publish:
         print("rehearsal, written outside docs/reviews. Re-run with --publish to publish.")
+    else:
+        print(f"next     python scripts/local_review.py upload {review_id}")
+    return 0
+
+
+def inert(text: object) -> str:
+    """Metadata as one line of a pull request body that does only what it says.
+
+    A title comes from an archive and is text a stranger wrote. Markdown in it
+    is escaped, and an empty comment after `@` and `#` keeps GitHub from
+    notifying an account or linking an issue the title happens to name.
+    """
+    line = " ".join(str(text or "").split())
+    line = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", line)
+    return re.sub(r"([@#])", r"\1<!-- -->", line)
+
+
+def finished_bundle(given: str) -> tuple[Path, str, dict, dict]:
+    """One bundle `publish --publish` wrote, whole and unaltered, or a refusal.
+
+    Returns the folder, its path in the repository, and its two records.
+    """
+    bundle = Path(given).expanduser().resolve()
+    for name in ("provenance.json", "manifest.json", REVIEW_ISSUES):
+        if not (bundle / name).is_file():
+            raise CommandError(
+                f"{given} holds no {name}, so it is not a bundle that publish wrote. "
+                "Pass the docs/reviews folder that publish printed."
+            )
+    try:
+        provenance = read_json(bundle / "provenance.json")
+        package = read_json(bundle / REVIEW_ISSUES)
+    except (OSError, ValueError) as error:
+        raise CommandError(f"{given} holds a record that cannot be read: {error}") from error
+    if not isinstance(provenance, dict) or not isinstance(package, dict):
+        raise CommandError(f"{given} holds a record that is not a JSON object.")
+
+    # The attestation is asked before the location, because a rehearsal in the
+    # folder it was written to and a rehearsal copied into docs/reviews are the
+    # same thing and deserve the same answer.
+    attestation = _dict(_dict(provenance.get("generator")).get("attestation"))
+    if (
+        attestation.get("rehearsal") is not False
+        or attestation.get("human_reviewed_before_merge") is not True
+    ):
+        raise CommandError(
+            f"{given} is a rehearsal, or carries no attestation that a person read "
+            "it, so it cannot be uploaded. Read the run, then run publish with "
+            "--human-reviewed yes and --publish."
+        )
+    root = REVIEWS.resolve()
+    route = (
+        f"docs/reviews/{bundle.relative_to(root).as_posix()}"
+        if bundle.is_relative_to(root)
+        else ""
+    )
+    if not review_upload.ROUTE.fullmatch(route):
+        raise CommandError(
+            f"{given} is not a review folder under {REVIEWS}. Pass the "
+            "docs/reviews/<year>/<slug>/v<N>/r<M> folder that publish printed."
+        )
+    recorded = str(_dict(provenance.get("review")).get("id") or "")
+    if recorded != route:
+        raise CommandError(
+            f"{given} records itself as {recorded or 'no review at all'}, so it was "
+            "moved after publish wrote it. Run publish again."
+        )
+    linked = [path.name for path in sorted(bundle.rglob("*")) if path.is_symlink()]
+    if linked:
+        raise CommandError(f"{given} holds a symbolic link, {linked[0]}. Run publish again.")
+    problems = verify_manifest(bundle / "manifest.json")
+    if problems:
+        raise CommandError(
+            f"This bundle was changed after publish wrote it. {problems[0]}. Move it "
+            "aside and run publish again."
+        )
+    try:
+        assert_valid_provenance(provenance, source="provenance.json")
+    except InvalidProvenance as error:
+        raise CommandError(f"{error} Run publish again.") from error
+    return bundle, route, provenance, package
+
+
+def request_body(route: str, provenance: dict, package: dict) -> str:
+    """What the pull request says: enough to decide on the merge, and no review text."""
+    preprint = _dict(provenance.get("preprint"))
+    review = _dict(provenance.get("review"))
+    title = inert(preprint.get("title")) or "Untitled submission"
+    url = str(preprint.get("url") or "")
+    editor = inert(_dict(provenance["generator"]["attestation"]).get("editor"))
+    findings = [row for row in _list(package.get("findings")) if isinstance(row, dict)]
+    counts = severity_counts(findings)
+    # A ledger row can carry a word that is none of the three. It is counted
+    # apart rather than dropped, so the numbers add up to the ledger's own total.
+    if other := len(findings) - sum(counts.values()):
+        counts["of another severity"] = other
+    return "\n".join(
+        [
+            f"**Paper:** {f'[{title}](<{url}>)' if url else title}, "
+            f"{inert(preprint.get('identifier') or preprint.get('doi'))}, "
+            f"draft v{review.get('manuscript_version')}, attempt r{review.get('attempt')}",
+            "",
+            f"**Decision:** {provenance['decision']}, chosen by the human editor "
+            f"{editor}, who attests to having read the run",
+            "",
+            f"**Models that ran:** {model_phrase(_dict(provenance.get('models')))}",
+            "",
+            f"**Findings:** {len(findings)} in all, "
+            + ", ".join(f"{count} {severity}" for severity, count in counts.items())
+            + f". The editor agent pooled them into {len(required_issues(package))} "
+            f"required change(s) and {len(suggestion_issues(package))} suggestion(s)",
+            "",
+            f"**Bundle:** `{route}`",
+            "",
+            "Merging this pull request publishes the review.",
+            "",
+        ]
+    )
+
+
+def cmd_upload(args: argparse.Namespace) -> int:
+    """Open a pull request that adds one published bundle. Never merges it."""
+    try:
+        bundle, route, provenance, package = finished_bundle(args.bundle)
+        title = " ".join(str(_dict(provenance.get("preprint")).get("title") or "").split())
+        # GitHub takes 256 characters of title, and the decision has to survive.
+        subject = f"review: {(title or 'Untitled submission')[:200]} ({provenance['decision']})"
+        request = review_upload.Request(
+            bundle, route, subject, request_body(route, provenance, package)
+        )
+    except CommandError as error:
+        raise CommandError(f"{error} {review_upload.NOTHING_PUSHED}") from error
+    url = review_upload.upload(request, REPO, dry_run=args.dry_run)
+    if url:
+        print(f"request  {url}")
+        print("Merging that pull request publishes the review. Nothing here merges it.")
+        print(
+            f"note     this checkout keeps its own copy of {route}. After the merge, "
+            "remove that copy before pulling main, or git refuses to overwrite it."
+        )
     return 0
 
 
@@ -5753,6 +5899,17 @@ def build_parser() -> argparse.ArgumentParser:
         "first, it prints the flag to copy",
     )
     p.set_defaults(func=cmd_publish)
+
+    p = sub.add_parser(
+        "upload", help="Open a pull request that adds one published bundle, and never merge it"
+    )
+    p.add_argument("bundle", help="The docs/reviews folder that publish --publish wrote")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run every refusal and every check, print what would be pushed, and push nothing",
+    )
+    p.set_defaults(func=cmd_upload)
     return parser
 
 

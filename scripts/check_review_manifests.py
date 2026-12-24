@@ -17,7 +17,8 @@ REVIEWS = REPO / "docs" / "reviews"
 
 def verify(manifest_path: Path) -> list[str]:
     bundle = manifest_path.parent
-    label = bundle.relative_to(REPO)
+    # `upload` verifies a copy in a temporary worktree, which is outside REPO.
+    label = bundle.relative_to(REPO) if bundle.is_relative_to(REPO) else bundle
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
