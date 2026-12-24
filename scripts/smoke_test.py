@@ -78,6 +78,7 @@ from smoke_checks.sources import (
     check_url_is_canonical,
 )
 from smoke_checks.support import NASTY_TITLES
+from smoke_checks.upload import run_upload_checks
 
 
 def main() -> int:
@@ -219,6 +220,7 @@ def main() -> int:
     check_a_version_is_only_recorded_when_it_looks_like_one()
     print("ok  a version is recorded only when the probe answered with one")
 
+    run_upload_checks()
     run_engine_backed_checks()
 
     assert slugify("") == "", "empty title should yield an empty slug"
