@@ -15,7 +15,7 @@ full referee report back. Everything is published.**
 
 In Silico doesn't host papers. You point us at a preprint that already lives on
 **arXiv, bioRxiv or medRxiv**, and a panel of AI referees reads it the way a
-journal's reviewers would: three reviewers each read the whole paper on their
+journal's reviewers would: two reviewers each read the whole paper on their
 own, six specialists each take one question, and an editor reads every report
 and writes the decision letter.
 

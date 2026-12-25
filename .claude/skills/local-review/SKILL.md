@@ -24,7 +24,7 @@ only transport, there is no Codex path, and publish refuses a run whose
 One review is several agents in one session, each pinned to a model by its own
 agent file in the plugin:
 
-- N core reviewers, three by default, reading the whole manuscript
+- N core reviewers, two by default, reading the whole manuscript
   independently and writing up their findings separately
 - six specialist readers, one dimension each: `stats`, `figures-tables`,
   `methods-reporting`, `citations`, `numbers`, `field`
@@ -129,7 +129,7 @@ preflight says either program is missing.
   --paper <id-or-doi-or-url> \
   --out runs/prepared-<short-slug> \
   --arm full-two-track \
-  --reviewers 3
+  --reviewers 2
 ```
 
 Add `--pdf <path>` when the user supplied the bytes. Add `--replace` only when
@@ -154,7 +154,7 @@ peerreview review \
   runs/prepared-<slug>/<fetched>.pdf \
   runs/<work> \
   --arm full-two-track \
-  --reviewers 3 \
+  --reviewers 2 \
   --literature-cutoff <today, YYYY-MM-DD>
 ```
 
@@ -192,7 +192,7 @@ peerreview review \
   runs/prepared-<slug>/<fetched>.pdf \
   runs/<work> \
   --arm full-two-track \
-  --reviewers 3 \
+  --reviewers 2 \
   --literature-cutoff <today, YYYY-MM-DD> \
   --code 'https://github.com/<owner>/<name>'
 ```
@@ -235,7 +235,7 @@ gives every slot a model of its own, and five flags move that plan:
 
 - `--reviewer-models` takes `A,B,C`, the list the core reviewers are drawn
   from, in order, with reviewer `i` taking the `i`-th and wrapping round. The
-  default is `claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5`.
+  default is `claude-sonnet-5-6,claude-opus-5-6`.
 - `--specialist-model` takes one id, the model every specialist runs. The
   default is `claude-sonnet-5-6`.
 - `--editor-model` takes one id, the model the editor runs. The default is
@@ -354,7 +354,7 @@ Publish also requires every stage the arm asked for to have reported: a
 specialist that never answered is refused by name, because a bundle saying six
 specialist readers over such a run describes a reader that did not report.
 
-A review that raised nothing publishes. Three reviewers and six specialists can
+A review that raised nothing publishes. Two reviewers and six specialists can
 read a manuscript end to end and find nothing that has to be fixed before the
 paper stands, and the engine finishes that run as
 `complete-without-findings` with `review_guard_status: clean` and nothing

@@ -12,7 +12,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 // bundles still describes itself in its own words on its own page.
 const STAGES = [
   { stage: "Ingest", who: "The manuscript, converted and hashed before anything reads it", out: "The exact text the panel saw" },
-  { stage: "Review", who: "Three core reviewers, each reading the whole manuscript without seeing the others", out: "Findings, each tied to evidence" },
+  { stage: "Review", who: "Two core reviewers, each reading the whole manuscript without seeing the others", out: "Findings, each tied to evidence" },
   { stage: "Specialists", who: "Statistics · Figures and tables · Methods and reporting · Citations · Numbers · Field context", out: "6 track reports" },
   { stage: "Guards", who: "Every finding checked against the manuscript it quotes", out: "What survives, and what was thrown out" },
   { stage: "Editor", who: "One editor, reading every finding and every report directly", out: "Letter, plus an advisory judgement" },
@@ -92,7 +92,7 @@ const STAGES = [
     <section class="pipeline">
       <div class="pipeline__head">
         <h2 class="h-section">What the panel does</h2>
-        <p class="label">3 core reviewers · 6 specialist tracks · 1 editor</p>
+        <p class="label">2 core reviewers · 6 specialist tracks · 1 editor</p>
       </div>
       <ol class="pipeline__list">
         {STAGES.map((s, i) => (

@@ -11,10 +11,10 @@ noticed.
 So the lane is run instead. `peerreviewagents.scripted_review` with
 `offline=True` is the engine's own supported way to cover the lane: it hands
 that one run an opener that fails every lookup the way a machine with no route
-out fails, so nothing leaves this process, the lane ends in seconds rather than
-waiting out its retry gaps, and what it writes is the folder a user offline or
-behind a firewall gets. `docs/INTEGRATIONS.md` names that folder as the one to
-render against.
+out fails, so nothing leaves this process, the lane ends in seconds because
+lookups that reach no host are not retried, and what it writes is the folder a
+user offline or behind a firewall gets. `docs/INTEGRATIONS.md` names that
+folder as the one to render against.
 
 What the lane says here, therefore, is that the references are *not checked*:
 the four printed identifiers were never looked up successfully, which says

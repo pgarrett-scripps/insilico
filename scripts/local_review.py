@@ -5327,7 +5327,7 @@ def require_complete_run(run_dir: Path, run: dict, reading: dict | None = None) 
     # The stage ledger is the only thing that says whether every reader the arm
     # asked for actually reported. A run can reach `complete` with a stage
     # missing when the editor accepted the pool without it, and a bundle that
-    # says three core reviewers and six specialists over a run where two of them
+    # says two core reviewers and six specialists over a run where two of them
     # never answered is a claim about a panel that did not sit.
     ledger = _dict(run.get("completeness"))
     # No ledger at all is the same claim with nothing behind it. A folder whose
@@ -5832,7 +5832,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="The engine arm the review will run. Recorded here so the plan and "
         "the run can be compared, and taken from the run when the bundle is written",
     )
-    p.add_argument("--reviewers", type=int, default=3, help="Core reviewers the review will run")
+    p.add_argument("--reviewers", type=int, default=2, help="Core reviewers the review will run")
     p.add_argument("--literature-cutoff", default="")
     p.add_argument(
         "--replace", action="store_true", help="Allow a new attempt on an already reviewed draft"
