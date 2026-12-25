@@ -16,7 +16,9 @@ import { EDITORIAL_PATTERNS } from "./lib/pages.js";
 const reports = defineCollection({
   loader: glob({
     pattern: ["**/v[0-9]*/*.md", "**/v[0-9]*/r[0-9]*/*.md", "!**/index.md"],
-    base: "./docs/reviews",
+    // The same directory src/lib/corpus.js walks, so a build pointed at a test
+    // corpus renders that corpus and not half of each.
+    base: process.env.INSILICO_REVIEWS_DIR || "./docs/reviews",
   }),
 });
 

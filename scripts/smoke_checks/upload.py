@@ -296,6 +296,7 @@ def check_an_upload_opens_a_request_holding_only_the_bundle() -> None:
             "npm run check:schema", "npm run check:local", "npm run check:markdown",
             "npm run check:attempts", "npm run build", "npm run check:pages",
             "npm run check:punctuation", "npm run check:rendered",
+            "npm run check:review-pages",
         ), lines
         assert all(folder.startswith(str(desk.root / "tmp")) for folder in folders), folders
 

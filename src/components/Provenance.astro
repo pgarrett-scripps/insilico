@@ -223,10 +223,8 @@ const findingsDelivered = typeof runRecord.findings_delivered === "number"
   ? runRecord.findings_delivered
   : 0;
 const specialists = Array.isArray(runRecord.specialist_tracks) ? runRecord.specialist_tracks : [];
+// The judgement itself is at the top of the page, in Judgement.astro.
 const advisoryRows = [
-  ["Significance", advisory.significance],
-  ["Strength of evidence", advisory.strength_of_evidence],
-  ["Reasoning", advisory.reasoning],
   ["What it rests on", advisory.basis],
   ["Stated limitation", advisory.limitation],
 ].filter(([, value]) => String(value || "").trim());
@@ -787,7 +785,7 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
 
   {generator && advisoryRows.length > 0 && (
     <details class="prov__more">
-      <summary>The engine's own judgement, which decided nothing</summary>
+      <summary>What the panel's judgement rests on</summary>
       <div class="table-scroll">
         <table class="prov__table">
           <tbody>
@@ -801,9 +799,8 @@ const insilicoSha = insilico.sha ? String(insilico.sha).slice(0, 8) : ""
         </table>
       </div>
       <p class="prov__note">
-        Advisory only. The editor agent grades significance and strength of
-        evidence and recommends no verdict, and the decision on this review was
-        taken by a person who was free to disagree with every line of it.
+        Advisory only. The editor agent recommends no verdict. A person made the
+        decision and was free to disagree with it.
       </p>
     </details>
   )}

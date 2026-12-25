@@ -1,0 +1,71 @@
+---
+/**
+ * The editor agent's judgement, in the two parts it writes: how much the paper
+ * matters and how well its evidence holds. Words only. It sits near the top
+ * because it is the shortest account of what the panel thought, and it says in
+ * the same breath that it did not decide anything.
+ *
+ * A review from the earlier panel has no such judgement and renders nothing.
+ */
+interface Props {
+  judgement: {significance: string, strength: string, reasoning: string}
+  editor: string
+}
+
+const { judgement, editor } = Astro.props;
+const parts = [
+  ["Significance", judgement.significance],
+  ["Strength of evidence", judgement.strength],
+  ["Reasoning", judgement.reasoning],
+].filter(([, value]) => value);
+---
+
+{
+  parts.length > 0 && (
+    <section class="judgement panel" aria-labelledby="judgement-heading">
+      <div class="panel__head">
+        <h2 id="judgement-heading" class="section__title">The panel's judgement</h2>
+        <p class="label">written by a model</p>
+      </div>
+      <dl class="judgement__parts">
+        {parts.map(([label, value]) => (
+          <div>
+            <dt class="label">{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p class="judgement__foot">
+        This judgement is advice. {editor} chose the decision above.
+      </p>
+    </section>
+  )
+}
+
+<style>
+  .section__title {
+    font-size: var(--t-1);
+  }
+
+  .judgement__parts {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    margin: 0;
+    padding: 1rem 1.15rem;
+  }
+
+  .judgement__parts dd {
+    margin: 0.2rem 0 0;
+    font-size: var(--t-0);
+    line-height: 1.65;
+    color: var(--ink-dim);
+  }
+
+  .judgement__foot {
+    padding: 0.85rem 1.15rem;
+    border-top: 1px solid var(--rule);
+    font-size: var(--t--1);
+    color: var(--muted);
+  }
+</style>

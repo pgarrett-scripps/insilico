@@ -18,9 +18,8 @@ docs/                     # the record, written by the pipeline
     ├── manifest.json     # SHA-256 for every published artifact
     ├── round.json        # machine-readable record of what this review required
     ├── summary.md  decision_letter.md  manuscript_stats.md
-    ├── review_*.md       # one per core reviewer
     ├── audit_*.md        # one per specialist track
-    └── (retired panel)   desk_screen.md  debate_transcript.md
+    └── (retired panel)   review_*.md  desk_screen.md  debate_transcript.md
         debate_synthesis.md  journal_recommendations.md
 
 src/                      # the site
@@ -80,9 +79,8 @@ the only thing that distinguishes one reader from another is the prompt it was
 given. Two core reviewers in isolation and six specialist tracks are six
 questions asked once each, not an independent replication of the review, so a
 local review is published as an experiment by default: public, citable, and
-unable to set the paper's editorial status or become the baseline for the next
-draft. `--baseline-eligible` opts one in, and that is a decision taken per
-review.
+unable to set the paper's editorial status. `--baseline-eligible` opts one in,
+and that is a decision taken per review.
 
 The decision is a person's. The engine grades findings by severity and
 deliberately recommends no verdict, so `--decision` is an operator input that the
@@ -504,11 +502,9 @@ authors' third draft. `r<M>` is our attempt number for that exact draft. A
 second independent read of draft 3 is `v3/r2`, while the first review of draft
 4 is `v4/r1`.
 
-The newest eligible editorial attempt on the newest earlier draft is the
-baseline for a revision. A review published without `--baseline-eligible` stays
-public but cannot set the paper's status or become the baseline for the next
-draft, which is why a local review is experimental unless an editor says
-otherwise.
+A review published without `--baseline-eligible` stays public but cannot set the
+paper's status, so a local review is experimental unless an editor says
+otherwise. No review is an input to another one.
 
 - `--replace` on `prepare` allows a new attempt on a draft this repository has
   already reviewed. It creates the next immutable attempt and keeps every
@@ -551,6 +547,7 @@ npm run build
 npm run check:pages                   # this and the two below read dist/
 npm run check:punctuation
 npm run check:rendered                # every bundle has a page, no .md link escaped
+npm run check:review-pages            # builds a copy with invented current reviews
 ```
 
 None of these touch the network or call a model. `check:local` is the one that
@@ -586,11 +583,9 @@ bundle had to be rewritten for any of this.
 ### Retired: configuration of the hosted panel
 
 Model selection for the panel lived in `peerreview.toml`, and the panel was
-held to In Silico's own profile in
-[`journals/insilico.toml`](../journals/insilico.toml). `peerreview.toml` is gone
-with the driver that read it, since the engine release that read its `[models]`
-and `[agent_models]` tables no longer exists. The journal profile remains and
-nothing on the current path reads it.
+held to In Silico's own profile in `journals/insilico.toml`. Both files are gone
+with the driver that read them. The criteria a review uses now are the engine's
+own agent prompts.
 
 That path could also route every agent through one named model on OpenRouter.
 It needed `OPENROUTER_API_KEY`, which is no longer read. Naming a model cleared
@@ -751,7 +746,7 @@ was 15 model calls, and a desk rejection ended the run before the other 14.
 - [ ] Settings, Pages, Source: **GitHub Actions**
 - [ ] Settings, Actions, Workflow permissions: **Read and write**, and allow PR
       creation
-- [ ] Set `site` and `base` in [`astro.config.mjs`](../astro.config.mjs) to match
+- [ ] Set `site` and `base` in `astro.config.mjs` to match
       where the site is served from
 
 No repository secret is needed to review a paper any more. `ANTHROPIC_API_KEY`

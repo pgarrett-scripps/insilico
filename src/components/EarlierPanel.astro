@@ -1,0 +1,33 @@
+---
+/**
+ * The one label a review from the earlier panel carries, linked to the section
+ * of the criteria page that says what changed. Renders nothing for a current
+ * review, which has an empty label.
+ */
+interface Props {
+  label: string
+}
+
+const { label } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+
+{label && <a class="earlier" href={`${base}/criteria/#earlier-reviews`}>{label}</a>}
+
+<style>
+  .earlier {
+    font-family: var(--font-mono);
+    font-size: var(--t--2);
+    letter-spacing: 0.06em;
+    color: var(--ink-dim);
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    padding: 0.2rem 0.7rem;
+    text-decoration: none;
+  }
+
+  .earlier:hover {
+    color: var(--accent);
+    border-color: var(--accent-dim);
+  }
+</style>
