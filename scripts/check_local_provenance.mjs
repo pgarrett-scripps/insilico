@@ -1461,9 +1461,14 @@ const bundle = path.join(root, "2026", "fixture-paper", "v1", "r1");
 fs.mkdirSync(bundle, { recursive: true });
 fs.writeFileSync(path.join(bundle, "summary.md"), "# Review Summary\n");
 fs.writeFileSync(path.join(bundle, "audit_stats.md"), "# Statistics audit\n");
-fs.writeFileSync(path.join(bundle, "provenance.json"), JSON.stringify(localRecord()));
 process.env.INSILICO_REVIEWS_DIR = root;
 const { corpus } = await import("../src/lib/corpus.js");
+// A rehearsal copied into the published tree stops the build. Asked first,
+// because the corpus is read once and kept.
+rehearsed.generator.attestation.human_reviewed_before_merge = false;
+fs.writeFileSync(path.join(bundle, "provenance.json"), JSON.stringify(rehearsed));
+assert.throws(() => corpus(), /invalid review provenance.*rehearsal/, "the site read a rehearsal");
+fs.writeFileSync(path.join(bundle, "provenance.json"), JSON.stringify(localRecord()));
 const paper = corpus().find((entry) => entry.slug === "fixture-paper");
 assert.ok(paper, "a local bundle should appear in the corpus");
 assert.equal(paper.bundles.length, 1);

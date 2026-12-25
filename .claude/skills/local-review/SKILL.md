@@ -334,10 +334,11 @@ says yes.
 `--editor` and `--human-reviewed` are required and have no defaults. `--editor`
 names whoever read the run, because the attestation on the page is a claim
 about a person. Pass `--human-reviewed yes` only after the user has read step
-4's review and given a decision. Answering `no` writes a rehearsal bundle under
-`runs/rehearsal/` instead, which is also what happens whenever `--publish` is
-left off, and that bundle can never be published without a fresh run of this
-command.
+4's review and given a decision. Answering `no` and leaving off `--publish`
+writes a rehearsal under `runs/rehearsal/` instead and prints the command that
+opens it. It goes through every check publishing does, and it can never be
+published without a fresh run of this command. `yes` without `--publish`, and
+`no` with it, are both refused.
 
 `--run` takes either the folder you gave the engine or the `review` folder
 inside it. The manuscript workspace is found beside the run, and

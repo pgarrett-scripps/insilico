@@ -281,10 +281,14 @@ and the counts for `not_found`, `not_located` and `could_not_check` are never
 added together into one figure, because no single reading of such a total is
 true of all three.
 
-Without `--publish` the bundle lands
-under `runs/rehearsal/`, which is git-ignored: a run made to see what a prompt
-change did is a question about the pipeline, and answering it should not add a
-review to someone's paper.
+With `--human-reviewed no` and no `--publish` the command writes a rehearsal
+under `runs/rehearsal/`, which is git-ignored, and prints the command that opens
+it. It is how to read a review before anything is public. A rehearsal goes
+through every check a published review does, so one that finishes would publish
+from the same run, and a run that could not be published is refused. Its
+documents open by saying it is a rehearsal, and its record says so too, which is
+why `upload`, `npm run check:schema` and the site build all refuse it wherever
+its folder is copied.
 
 Last, the upload. `publish` prints the folder it wrote, and that folder is the
 only argument:
