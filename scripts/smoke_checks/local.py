@@ -999,6 +999,11 @@ def _runtime_agents(tracks: tuple[str, ...]) -> list[dict]:
                 "durationMs": 40000,
             }
         )
+    # The engine names the program on every agent it ran. The placeholders ran
+    # nothing and stay a label alone.
+    for row in rows:
+        if "state" in row:
+            row["program"] = "claude-code"
     return rows
 
 
@@ -7930,12 +7935,124 @@ def _run_with_a_slot_on(where: Path, slot: str, observed: str | None) -> Path:
             "assigned_model": OPUS, "allowed_tools": ["Read"],
         }
         runtime["agents"].append(
-            {"label": "reader", "state": "complete", "attempt": 1, "agentType": "pra:reader"}
+            {
+                "label": "reader", "state": "complete", "attempt": 1,
+                "agentType": "pra:reader", "program": "claude-code",
+            }
         )
     protocol["agents"][slot]["model"] = observed
     [row] = [row for row in runtime["agents"] if row.get("label") == slot]
     row["model"] = observed
     return _run_directory(where, **{"protocol.json": protocol, "runtime.json": runtime})
+
+
+def check_an_agent_on_another_program_cannot_be_published() -> None:
+    """A run can say claude-code and still hold a reviewer another program ran.
+
+    The engine writes one provider for the whole run and the program beside each
+    agent, so the provider alone let a mixed run through. Both the publish guard
+    and the step that writes the record have to refuse it, and the second is
+    reached by a rehearsal, which never meets the first.
+    """
+    in_process = {
+        "label": "recorder", "agentType": "recorder", "attempt": 1, "tokens": 0,
+        "toolCalls": 9, "model": None, "state": "done", "ending": "in process",
+        "program": "peerreview",
+    }
+
+    def run_with(where: Path, change) -> Path:
+        protocol, runtime = _protocol(), _runtime(TRACKS)
+        change(protocol, {row["label"]: row for row in runtime["agents"]}, runtime["agents"])
+        return _run_directory(where, **{"protocol.json": protocol, "runtime.json": runtime})
+
+    def program(slot: str, value: str | None):
+        return lambda protocol, rows, agents: rows[slot].update(program=value)
+
+    def dropped(protocol, rows, agents) -> None:
+        del rows["core-2"]["program"]
+
+    def retried(protocol, rows, agents) -> None:
+        # The engine shows one row for core-2, and its program is the retry's.
+        agents.insert(0, dict(rows["core-2"], program="codex", attempt=1, state="failed"))
+        rows["core-2"]["label"] = "core-2#2"
+
+    def recorder_in_process(protocol, rows, agents) -> None:
+        agents.remove(rows["ingest"])
+        agents.append(dict(in_process))
+
+    def never_started(protocol, rows, agents) -> None:
+        agents.remove(rows["cite-2"])
+        protocol["agents"]["cite-2"].update(model=None, tool_calls=0)
+
+    def reviewer_in_process(protocol, rows, agents) -> None:
+        rows["core-2"].update(program="peerreview")
+
+    refused = (
+        ("codex", program("core-2", "codex"), "core-2 ran on codex"),
+        ("unknown", program("editor", "some-new-cli"), "editor ran on some-new-cli"),
+        ("missing", dropped, "core-2 ran on an unrecorded program"),
+        ("empty", program("core-2", None), "core-2 ran on an unrecorded program"),
+        ("retried", retried, "core-2 ran on codex"),
+        ("reviewer", reviewer_in_process, "core-2 ran on peerreview"),
+    )
+    allowed = (
+        ("normal", lambda protocol, rows, agents: None),
+        ("recorder", recorder_in_process),
+        ("never-started", never_started),
+    )
+
+    with tempfile.TemporaryDirectory() as tmp, _stub_engine():
+        root = Path(tmp)
+        for name, change in allowed:
+            run = run_with(root / f"allowed-{name}", change)
+            local_review.require_complete_run(run, local_review.read_run(run))
+
+        for name, change, expected in refused:
+            run = run_with(root / f"refused-{name}", change)
+            record = local_review.read_run(run)
+            assert record["provider"] == "claude-code", (
+                f"the provider has to be the one that hid this: {record['provider']}"
+            )
+            assert local_review.engine_reading(run)["publishable"], (
+                f"{name}: the engine has to call it publishable, or this proves nothing"
+            )
+            try:
+                local_review.require_complete_run(run, record)
+            except local_review.CommandError as error:
+                assert expected in str(error), f"{name}: the slot and program are missing: {error}"
+                assert "In Silico publishes Claude Code runs only" in str(error), (
+                    f"{name}: the refusal has to state the rule: {error}"
+                )
+            else:
+                raise AssertionError(f"{name}: a run where {expected} passed the publish guard")
+
+        # The command publishes the normal run and refuses the mixed one. The
+        # rehearsal skips the publish guard, so what refuses it is the step
+        # that writes the record.
+        workspace = _workspace(root / "workspace")
+        mixed = refused[0][1]
+        for name, change, flags in (
+            ("normal", allowed[0][1], ["--publish"]),
+            ("published", mixed, ["--publish"]),
+            ("rehearsed", mixed, ["--human-reviewed", "no"]),
+        ):
+            with _published_tree(root / f"reviews-{name}") as reviews:
+                run = run_with(root / f"command-{name}", change)
+                destination = reviews / "2026" / "fixture-paper" / "v1" / "r1"
+                prepared = _prepared(root / f"prepared-{name}", destination)
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output), contextlib.redirect_stdout(output):
+                    code = _publish(prepared, run, workspace, *flags)
+                said = output.getvalue()
+                if name == "normal":
+                    assert code == 0 and (destination / "provenance.json").is_file(), (
+                        f"the normal run has to publish: {said}"
+                    )
+                else:
+                    assert code != 0 and "core-2 ran on codex" in said, (
+                        f"{name}: the run was not refused for its program: {said}"
+                    )
+                    assert not destination.exists(), f"a bundle was written to {destination}"
 
 
 def check_a_slot_that_ran_another_model_cannot_be_published() -> None:
@@ -8527,6 +8644,7 @@ def _session_evidence(run: Path) -> None:
             "state": "complete",
             "attempt": 1,
             "agentType": f"pra:{slot}",
+            "program": "claude-code",
             "model": model,
             "tokens": 24000,
             "toolCalls": 6,
@@ -8723,6 +8841,19 @@ def check_two_rounds_the_engine_itself_wrote_publish() -> None:
                 plan_kind="review of this draft",
             )
 
+            # The engine's stand-in for a model ran these agents, and the engine
+            # records that beside each of them. It is not Claude Code, so the
+            # run as the engine wrote it is refused for that.
+            refusal = _publish_refusal(prepared, run, run / "manuscript")
+            assert "core-1 ran on scripted" in refusal, (
+                f"a run the engine's stand-in ran has to be refused for it: {refusal}"
+            )
+            assert not destination.exists(), "a refused publish wrote a bundle anyway"
+
+            # From here the folder says a Claude Code session ran it, except for
+            # what each step takes away.
+            _session_evidence(run)
+
             # The same folder with the plugin tree lifted out of its manifest,
             # refused for the tree that is missing.
             with _without_plugin_tree(run):
@@ -8734,8 +8865,9 @@ def check_two_rounds_the_engine_itself_wrote_publish() -> None:
                 assert not destination.exists(), "a refused publish wrote a bundle anyway"
 
             # And then, with the engine's own manifest back, for the session
-            # that never started: these rounds are scripted, so nothing wrote
-            # the two files that say a Claude Code session did.
+            # that never started: nothing but the start-up probe says a Claude
+            # Code session did.
+            (run / "review" / "startup.json").unlink()
             refusal = _publish_refusal(prepared, run, run / "manuscript")
             assert "start-up probe" in refusal, (
                 f"a run with no start-up probe has to be refused for it: {refusal}"
@@ -9257,6 +9389,10 @@ ENGINE_BACKED = (
     (
         check_a_machine_fact_in_any_spelling_leaves_no_bundle_behind,
         "a fact in any spelling refuses the publish and leaves nothing on disk",
+    ),
+    (
+        check_an_agent_on_another_program_cannot_be_published,
+        "a run where any agent ran on another program is refused, and says which",
     ),
     (
         check_a_slot_that_ran_another_model_cannot_be_published,

@@ -174,6 +174,14 @@ WITHOUT_FINDINGS_STATUS = "complete-without-findings"
 # transport this path can describe is the one the plugin runs on.
 PUBLISHABLE_PROVIDERS = ("claude-code",)
 
+# The engine records the program that ran each agent beside the run's provider,
+# and a run whose provider is Claude Code can hold an agent another program ran.
+# The recorder is the one slot no program is started for. The engine does its
+# work itself and writes this program and this ending for it.
+PUBLISHABLE_PROGRAMS = ("claude-code",)
+IN_PROCESS_PROGRAM = "peerreview"
+IN_PROCESS_ENDING = "in process"
+
 # An arm that convenes no core reviewers is not a review of somebody else's
 # manuscript, and so is not a thing this path can publish as one. `draft-check`
 # is the one the engine ships: what it runs on a draft of your own, chosen
@@ -1131,6 +1139,57 @@ def startup_stamp(reading: dict) -> str | None:
     if not stamped:
         return None
     return str(maybe_json(Path(str(stamped))).get("at") or "") or None
+
+
+# What an agent's row carries once the agent has run. A slot that never started
+# has none of these, only the plan and an attempt number of 1. The first six are
+# the names in the engine's reading and the rest are the names in runtime.json.
+RAN_FIELDS = (
+    "state", "ending", "model", "tokens", "tool_calls", "session_calls",
+    "toolCalls", "agentType", "durationMs",
+)
+
+
+def require_publishable_programs(reading: dict) -> None:
+    """Refuse a run where any agent ran on something other than Claude Code.
+
+    The provider is one word for the whole run, and the engine writes
+    `claude-code` there even when it ran a core reviewer through another
+    program. The program is recorded per agent, so that is what is read here.
+    It is compared with the programs this path publishes, so a program nobody
+    has heard of yet is refused as well.
+
+    An agent that ran and names no program is refused as unrecorded. Two kinds
+    of row pass without naming Claude Code: a slot that never started, and the
+    recorder, whose work the engine does in its own process with no model.
+
+    The engine merges every attempt a slot made into one row with one program,
+    so a retry can hide the attempt before it. The attempts are read from
+    `runtime.json` for that reason, found through the engine's own file map as
+    `startup_stamp` finds `startup.json`.
+    """
+    attempts = _dict(reading.get("files")).get("runtime.json")
+    recorded = _list(maybe_json(Path(str(attempts))).get("agents")) if attempts else []
+    named: list[str] = []
+    for row in [*_list(reading.get("agents")), *recorded]:
+        row = _dict(row)
+        if not any(row.get(field) for field in RAN_FIELDS):
+            continue
+        program = row.get("program")
+        if program in PUBLISHABLE_PROGRAMS:
+            continue
+        in_process = row.get("ending") == IN_PROCESS_ENDING and not row.get("model")
+        if program == IN_PROCESS_PROGRAM and in_process:
+            continue
+        slot = str(row.get("slot") or row.get("label") or "an unnamed agent").split("#")[0]
+        line = f"{slot} ran on {program}" if program else f"{slot} ran on an unrecorded program"
+        if line not in named:
+            named.append(line)
+    if named:
+        raise CommandError(
+            f"In Silico publishes Claude Code runs only, and in this run {', '.join(named)}. "
+            "Run the review again with every agent on Claude Code."
+        )
 
 
 def issues_document(reading: dict) -> dict:
@@ -5351,6 +5410,9 @@ def require_complete_run(run_dir: Path, run: dict, reading: dict | None = None) 
             "would describe readers that did not report. Re-run the review, or "
             "drop --publish to keep it as a rehearsal."
         )
+    # Last, because a run that stopped early may have recorded no programs, and
+    # the refusals above say why it stopped.
+    require_publishable_programs(reading)
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
@@ -5488,7 +5550,9 @@ def cmd_publish(args: argparse.Namespace) -> int:
     agents = agent_rows(reading)
     # The transport is the run's own, read from the start-up probe the engine ran
     # before it spent anything. A run on a transport this path cannot publish is
-    # refused here even when the bundle is only a rehearsal.
+    # refused here even when the bundle is only a rehearsal, and so is one where
+    # any agent ran on another program.
+    require_publishable_programs(reading)
     transport = transport_record(
         provider=str(run.get("provider") or ""),
         runtime=_dict(reading.get("runtime")),

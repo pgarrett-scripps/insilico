@@ -17,7 +17,8 @@ subscription, and the starter clears `ANTHROPIC_API_KEY` and
 `ANTHROPIC_AUTH_TOKEN` from the environment it launches before it starts, so a
 key that happens to be exported cannot pay for a review. Claude Code is the
 only transport, there is no Codex path, and publish refuses a run whose
-`protocol.json` names anything else.
+`protocol.json` names anything else. It also refuses a run where any agent ran
+on another program or did not record which program ran it.
 
 ## What the engine actually runs
 
