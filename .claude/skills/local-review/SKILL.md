@@ -239,7 +239,7 @@ gives every slot a model of its own, and five flags move that plan:
 - `--specialist-model` takes one id, the model every specialist runs. The
   default is `claude-sonnet-5-6`.
 - `--editor-model` takes one id, the model the editor runs. The default is
-  `claude-fable-5-2`.
+  `claude-opus-5-6`.
 - `--reader-model` takes one id, the model that reads the manuscript against
   its page images before any reviewer sees it, repairing the equations and
   tables the converter garbled and describing the figures. The default is
@@ -267,7 +267,7 @@ peerreview review \
   --reviewers 3 \
   --reviewer-models claude-opus-5-6,claude-sonnet-5-6,claude-haiku-5-5 \
   --specialist-model claude-sonnet-5-6 \
-  --editor-model claude-fable-5-2 \
+  --editor-model claude-opus-5-6 \
   --reader-model claude-sonnet-5-6 \
   --citation-workers 4 \
   --citation-worker-model claude-haiku-5-5

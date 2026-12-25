@@ -89,8 +89,10 @@ NOTE = (
 # lookups cache of an offline run holds no fetched bodies, because nothing
 # answered, but it does hold the receipts: one line per request with the URL
 # the lane asked for. A check publishes this run and proves that none of the
-# lane's own folder travels, and this is the string it looks for.
-LOOKUP_PHRASE = "query.bibliographic=Cryostasis+artefacts"
+# lane's own folder travels, and this is the string it looks for. It is from a
+# request to Europe PMC because every run sends all four of those. The lane may
+# give up on Crossref before it has asked about the last reference.
+LOOKUP_PHRASE = "search?query=Cryostasis+artefacts"
 
 TITLE = "Uniporter flux and what was cited for it"
 
