@@ -52,6 +52,7 @@ CHECKS = (
     ("npm", "run", "check:pages"),
     ("npm", "run", "check:punctuation"),
     ("npm", "run", "check:rendered"),
+    ("npm", "run", "check:review-pages"),
 )
 
 NOTHING_PUSHED = "Nothing was pushed."

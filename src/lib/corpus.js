@@ -39,20 +39,12 @@ export function legacyScore100(meanScore) {
 }
 
 /**
- * In Silico accepts a paper the panel returns at accept or minor revision.
- * Papers returned for major revision appear publicly as needing revision.
+ * In Silico accepts a paper whose decision is accept or minor revision. A
+ * paper at major revision or reject appears publicly as needing revision.
  *
- * The editor is never told this rule. It returns one of the four standard
- * verdicts with nothing hanging on it, and the mapping is applied here,
- * afterwards. That separation is the only reason the split is worth trusting.
- * An editor told that "minor" means acceptance is an editor being asked to
- * gatekeep, and it would grant more minors.
- *
- * This binarises the editor's judgement, not the panel's arithmetic. The two
- * are not the same: minor bundles score 3.88 to 4.12 and major bundles 2.50 to
- * 4.00, and three majors sit at or above the lowest minor. A threshold on the
- * mean would classify those three differently, which is exactly the judgement
- * a score cannot see.
+ * On a current review a person chose that decision and knows this rule. On a
+ * review from the earlier panel a model chose it. The mapping is the same, and
+ * the page says which of the two it was.
  *
  * The internal `declined` key remains stable for filters and corpus statistics.
  * The public label is constructive because some of these papers were submitted
@@ -65,7 +57,7 @@ export function isAccepted(review) {
   return ACCEPTED_VERDICTS.has(review.decision);
 }
 
-/** What In Silico did, as opposed to what the editor recommended. */
+/** What In Silico did with the paper, which the decision above maps onto. */
 export const STATUS = {
   accepted: "Accepted",
   declined: "Revision needed",
@@ -79,10 +71,39 @@ export function statusOf(review) {
   return isAccepted(review) ? "accepted" : "declined";
 }
 
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June", "July",
+  "August", "September", "October", "November", "December",
+];
+
+/**
+ * The short label a review from the earlier hosted panel carries, or "".
+ *
+ * Read off the record: a current review says a person took its decision, and
+ * no earlier record does. The month is the review's own date, so the label
+ * never claims more than the bundle it sits on.
+ */
+function earlierPanelLabel(decidedByPerson, reviewedAt) {
+  if (decidedByPerson) return "";
+  const [year, month] = reviewedAt.split("-");
+  const name = MONTHS[Number(month) - 1];
+  return name ? `Earlier panel, ${name} ${year}` : "Earlier panel";
+}
+
+/** Who chose the decision on one review, in the words its pages use. */
+export function deciderOf(review) {
+  if (review.deskRejected) return "no referee panel convened";
+  // The schema refuses a published record whose editor has not confirmed
+  // reading the run, so the second half of this line is always on the record.
+  return review.decidedByPerson
+    ? `decided by a person, ${review.editor}, after reading the run`
+    : "recommended by a model, not a person";
+}
+
 /** Bundle documents, in the order a reader should meet them. */
 const DOCUMENT_ORDER = [
   ["summary.md", "Summary", "The panel's assessment in brief."],
-  ["decision_letter.md", "Decision letter", "The editor's verdict and what it requires."],
+  ["decision_letter.md", "Decision letter", "The decision and what it requires."],
   ["desk_screen.md", "Desk screen", "Whether the submission cleared the bar for full review."],
   ["debate_transcript.md", "Advocate / skeptic debate", "The case for and against, in full."],
   ["debate_synthesis.md", "Debate synthesis", "The condensed account of the debate the editor read."],
@@ -225,7 +246,12 @@ function readBundle(paperDir, versionName, attemptName = "") {
   // no debate. Everything already published is version 2, the hosted panel,
   // and its documents are described in its own words wherever they are shown.
   const plugin = Number(provenance.schema_version) === 4
-  const runRecord = (provenance.generator || {}).run || {}
+  const generator = provenance.generator || {}
+  const runRecord = generator.run || {}
+  const attestation = generator.attestation || {}
+  const advisory = generator.advisory_verdict || {}
+  const decidedByPerson = generator.decision_source === "human_editor"
+  const reviewedAt = String(provenance.generated_at || "").slice(0, 10)
   const tracksAsked = Array.isArray(runRecord.specialist_tracks)
     ? runRecord.specialist_tracks.map(String)
     : []
@@ -246,6 +272,16 @@ function readBundle(paperDir, versionName, attemptName = "") {
     round: Number(provenance.round || 1),
     plugin,
     tracksAsked,
+    decidedByPerson,
+    editor: String(attestation.editor || ""),
+    earlierPanel: earlierPanelLabel(decidedByPerson, reviewedAt),
+    // The editor agent's judgement, in words. It decided nothing, and a review
+    // from the earlier panel has none.
+    judgement: {
+      significance: String(advisory.significance || ""),
+      strength: String(advisory.strength_of_evidence || ""),
+      reasoning: String(advisory.reasoning || ""),
+    },
     decision: provenance.decision || "unknown",
     deskRejected: Boolean(provenance.desk_rejected),
     // An empty model table means every agent ran on one model, with nothing
@@ -255,7 +291,7 @@ function readBundle(paperDir, versionName, attemptName = "") {
     baselineEligible: baselineEligible && lifecycle === "active",
     lifecycle,
     // Derived here rather than at each call site so the rule has one home.
-    // `decision` stays exactly as the editor wrote it; this sits beside it.
+    // `decision` stays exactly as the record has it; this sits beside it.
     get accepted() {
       return isAccepted(this);
     },
@@ -268,11 +304,11 @@ function readBundle(paperDir, versionName, attemptName = "") {
     readinessBreakdown: provenance.readiness_breakdown || {},
     contributionProfile: provenance.contribution_profile || {},
     scoreDecisionRationale: String(provenance.score_decision_rationale || ""),
-    // Older reviews predate the editorial readiness score. Their panel mean
-    // remains visible as a legacy value and is never relabeled as readiness.
+    // Only reviews from the earlier panel carry scores. Most of those predate
+    // the readiness score, and their panel mean is never relabeled as one.
     meanScore: typeof provenance.mean_score === "number" ? provenance.mean_score : null,
     panel: Array.isArray(provenance.panel) ? provenance.panel : [],
-    reviewedAt: String(provenance.generated_at || "").slice(0, 10),
+    reviewedAt,
     // How many revisions this round itself demanded. Read from the bundle's own
     // round record: the `revision` block in provenance describes the round this
     // one *followed*, so its counts belong to the previous round.
@@ -362,8 +398,6 @@ export function readDocument(bundleDir, file) {
 export function statistics() {
   const papers = corpus();
   const reviews = papers.flatMap((p) => p.bundles);
-  const scored = reviews.filter((r) => r.meanScore !== null);
-  const readinessScored = reviews.filter((r) => r.readinessScore !== null)
   const byVerdict = {};
   for (const review of reviews) {
     const key = review.deskRejected ? "desk" : review.decision;
@@ -382,12 +416,6 @@ export function statistics() {
       (n, r) => n + r.documents.reviewers.length + r.documents.audits.length,
       0,
     ),
-    meanScore: scored.length
-      ? scored.reduce((n, r) => n + r.meanScore, 0) / scored.length
-      : null,
-    meanReadiness: readinessScored.length
-      ? readinessScored.reduce((n, r) => n + r.readinessScore, 0) / readinessScored.length
-      : null,
     byVerdict,
   };
 }

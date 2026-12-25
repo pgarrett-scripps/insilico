@@ -6,54 +6,43 @@ In Silico is an experiment in open machine-generated peer review. It is not
 accredited, not indexed, and not a substitute for conventional peer review.
 Do not cite an In Silico listing as evidence that a result is correct.
 
-The panel's rubric and method limits are documented under
+What the panel looks for, and what it cannot do, is under
 [Criteria](criteria.md).
 
 ## Authority
 
-**The Editor-in-Chief agent decides the verdict and readiness score. A human
-decides whether to publish the review.**
+**A person makes the decision. The panel advises.**
 
-The editor agent recommends accept, minor revision, major revision or reject,
-and assigns a publication-readiness score from 0 to 100. Specialist scores are
-advisory inputs. The readiness score measures the current manuscript through
-scientific validity, methods and evidence, reproducibility and reporting, and
-clarity and completeness. Novelty, significance, and usefulness are reported
-separately as a contribution profile.
+The panel writes the findings and the decision letter. Its editor agent also
+judges, in words, how significant the paper is and how strong its evidence is.
+It gives no score and does not say accept or reject.
 
-No score range determines the recommendation. The recommendation follows the
-work required to make the manuscript publishable. Low novelty or significance
-does not prevent acceptance when the work is valid, useful, and ready. We
-publish the decision letter word for word. It binds nobody. Merging the pull
-request is the decision to publish. A human editor may decline to publish a review that is
-incoherent, that misreads the paper badly enough to mislead, or that came from a
-mangled ingest.
+A human editor then reads the run and chooses accept, minor revision, major
+revision or reject. The review page names that editor.
+
+We do not edit the panel's words. The decision binds nobody. Merging the pull
+request is the decision to publish. The editor may decline to publish a review
+that is incoherent, that misreads the paper badly enough to mislead, or that
+came from badly converted text.
+
+[Earlier reviews](criteria.md#earlier-reviews) were decided differently, and
+their pages say so.
 
 ## What acceptance means
 
-**In Silico accepts a paper the panel returns at accept or minor revision, and
+**In Silico accepts a paper whose decision is accept or minor revision, and
 declines the rest.**
 
-The editor is never told this rule. It recommends one of the four standard
-verdicts with nothing hanging on the answer, and the line is drawn afterwards.
-An editor told that "minor revision" means acceptance is an editor being asked
-to gatekeep, and it would grant more of them.
+The editor knows this rule when choosing.
 
-The line is drawn on the editor's recommendation, never on the readiness score
-or the specialist-panel mean. Historical reviews retain their 1 to 5 panel
-mean and label it as a legacy value. It is not converted into a readiness
-score.
+We say "declined" rather than "rejected" because most declined papers carry a
+letter setting out what would fix them. Anyone can submit a preprint they did
+not write, and we will not attach a permanent "rejected" to a stranger's work on
+this evidence.
 
-"Declined" rather than "rejected", because that is what happened: the editor
-declined to accept, and most declined papers carry a letter setting out what
-would fix them. Anyone can submit a preprint they did not write, so a permanent
-machine-generated "rejected" is not a label we will attach to a stranger's work
-on this evidence.
-
-Where a paper has been reviewed more than once, its status comes from the most
-recent review by the graded panel. A run on a single model is a published
-experiment rather than an editorial decision, and does not overturn a panel it
-was run to be compared against.
+A review counts toward a paper's status only if the editor says so when
+publishing it. Any other review is public but marked as an experiment. If
+several count, the newest sets the status.
 
 ## Scope
 
@@ -74,7 +63,7 @@ evidence can be checked, not the field.
 - **Anything that is not a research manuscript.** Editorials, press releases,
   marketing, or text making no checkable claim.
 
-Out-of-scope submissions are declined at the desk, without running the panel.
+The editor declines out-of-scope submissions without running the panel.
 
 ## Who may submit
 
@@ -95,38 +84,21 @@ If you find an unrequested review of your work, you can
 
 ## The desk
 
-Two checks run before any referee is assigned, and either can stop a submission.
+Two things happen before a review starts.
+
+1. **A bot looks up the preprint** and posts its public metadata on your issue.
+   It does not judge the paper.
+2. **An editor reads the submission** and decides whether to start a run. No
+   model screens submissions.
+
+A run also stops if no text can be read from the paper's PDF.
 
 ### We do not screen for prompt injection
 
-Our referees are all AI, so a paragraph hidden in a PDF telling the reviewer to
-recommend acceptance would reach every referee we have. You should know that we
-do not look for it.
-
-We used to. The scan compared a text run's colour against a threshold without
-checking what was drawn behind it, so white labels on a dark figure read as
-concealed text. On a real submission it reported that the authors had
-hidden eleven thousand characters, which were the axis labels of a heatmap. The
-matching half was a list of phrasings: it caught the payload copied off a blog
-and nothing rewritten. A check that reliably accuses honest authors and
-unreliably catches dishonest ones is worse than no check, so it was removed
-rather than tuned.
-
-Nothing here replaces it. If you submit a manuscript with instructions hidden
-in it, our referees will read them as prose. What we can promise is the
-opposite of what the scan promised: we will not publish a claim that anyone
-concealed anything, because we are no longer in a position to make one.
-
-### Editorial triage
-
-One fast pass assesses whether the submission is in scope, intelligible,
-complete, and not fatally flawed on its face. It is told to reject sparingly.
-While the new manuscript text hierarchy is being validated, this pass is
-advisory and cannot stop the panel.
-
-If enforcement is restored, a desk rejection will be badged separately from a
-panel rejection. Nothing will have read the paper in depth and no specialist
-reports will exist.
+Our reviewers are all AI, so a hidden paragraph telling them to praise the paper
+would reach every one of them. We do not look for hidden text. A scan we once
+used accused honest authors and missed reworded attacks, so we removed it and
+have not replaced it.
 
 ## Publication record and reproducibility
 
@@ -179,22 +151,21 @@ Every review ships a `provenance.json`: the transport that ran it, one row per
 agent with the model that agent ran on, the arm and workflow the run was asked
 for, the PeerReviewAgents release with the hash of each plugin and workflow file
 that did the work, the In Silico commit SHA, which stages reported and which
-were retried, how many findings the guards held back, the total and per-agent
-cost, and the resolved preprint metadata. A `manifest.json` fingerprints every
-artifact in the bundle. You can re-run the panel yourself. Output will not be
+were retried, how many findings the guards held back, who made the decision, and
+the resolved preprint metadata. A `manifest.json` fingerprints every artifact in
+the bundle. You can re-run the panel yourself. Output will not be
 identical, because the models are not deterministic, but the inputs are
 disclosed.
 
 A published bundle is never edited. Records use two coordinates. `v<N>` is the
 manuscript version and `r<M>` is an independent review attempt of that version.
 A same-version re-review creates a new attempt and does not inherit the earlier
-attempt's verdict or score.
+attempt's decision.
 
 No attempt is an input to any other. A
 [review of a revised draft](criteria.md#reviewing-a-revised-draft) reads that
 draft and nothing published about the paper before it, and every review of a
-paper is listed on the paper's page by date. Single-model experiments remain
-visible but do not set the paper's status. Every published review includes a
+paper is listed on the paper's page by date. Every published review includes a
 `round.json` record of the items it required, named by the ids its own decision
 letter uses.
 
@@ -207,15 +178,16 @@ site. No explanation is required.
 
 ## Conflicts and cost
 
-The editor is one person running this out of pocket. Reviews are triggered
-manually because each one costs real money. No queue guarantee, no SLA, and no
-promise the project outlives the author's interest in it.
+The editor is one person. Reviews run on that person's Claude subscription, so
+no review has its own bill, and usage limits decide how many can run. The editor
+starts each one by hand. We do not promise a turnaround time, or that the
+project will outlive its editor's interest in it.
 
 ## Data
 
 We store the preprint URL and its public metadata, the review bundle, the GitHub
-issue thread, and your reply if you send one. We do not store PDFs. They are
-fetched to a temporary directory at review time and deleted afterwards.
+issue thread, and your reply if you send one. We never publish the PDF. A copy
+stays in the run folder on the editor's own machine.
 
 Paper text is sent to a third-party AI provider, currently Anthropic. Since we
 only take already-public preprints, this should not come up.

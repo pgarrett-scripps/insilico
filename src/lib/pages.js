@@ -29,7 +29,7 @@ export const EDITORIAL_PAGES = [
   {
     slug: "criteria",
     title: "What the panel looks for",
-    lede: "The panel's rubric and review method.",
+    lede: "What each reviewer asks, how problems are reported, and what the panel cannot do.",
   },
   {
     slug: "policy",

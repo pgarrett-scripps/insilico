@@ -133,7 +133,7 @@ if (review.kind === "experiment" || review.baseline_eligible === false) {
     tone: "warning",
     title: "Supplementary review",
     body: [
-      "This run is published for comparison. It does not define the paper's editorial status and will not become the baseline for a later manuscript revision.",
+      "This run is published for comparison. It does not set the paper's status.",
     ],
   })
 }
@@ -145,7 +145,7 @@ if (round > 1) {
   ];
   if (revision.prior_decision) {
     body.push(
-      `The earlier review recommended ${VERDICT[revision.prior_decision] || revision.prior_decision}.`,
+      `The decision on the earlier review was ${VERDICT[revision.prior_decision] || revision.prior_decision}.`,
     );
   }
   notices.push({ tone: "info", title: `Review ${round} of this paper`, body });

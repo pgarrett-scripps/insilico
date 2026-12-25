@@ -18,8 +18,11 @@ import Notices from "../../components/Notices.astro";
 import ManuscriptStats from "../../components/ManuscriptStats.astro";
 import Provenance from "../../components/Provenance.astro";
 import Citation from "../../components/Citation.astro";
+import EarlierPanel from "../../components/EarlierPanel.astro";
+import Judgement from "../../components/Judgement.astro";
 import {
   corpus,
+  deciderOf,
   legacyScore100,
   titleFromFilename,
   VERDICT,
@@ -87,11 +90,14 @@ const verdictClass = (b: Bundle) => (b.deskRejected ? "desk" : b.decision);
 const bibKey = (extra = "") =>
   `insilico-${paper.slug.replace(/[^A-Za-z0-9-]+/g, "-").toLowerCase()}${extra ? `-${extra}` : ""}`;
 
-const scoreDescription = (b: Bundle) => {
-  if (b.readinessScore !== null) return `publication readiness ${b.readinessScore}/100`
-  if (b.meanScore !== null) return `legacy scaled score ${legacyScore100(b.meanScore)}/100`
-  return ""
-}
+// Reviews from the earlier panel carry a score and current ones do not, so the
+// history table has a score column only when there is something to put in it.
+const scoreOf = (b: Bundle) =>
+  b.readinessScore ?? legacyScore100(b.meanScore);
+const anyScore = paper.bundles.some((b) => scoreOf(b) !== null);
+
+const describe = (b: Bundle) =>
+  `${verdictOf(b)}, ${deciderOf(b)}. ${b.earlierPanel ? `${b.earlierPanel}. ` : ""}`;
 
 // A plugin run records the specialist tracks its arm asked for. A track in
 // that list with no report in the bundle is a gap, and it is named here rather
@@ -105,15 +111,12 @@ const absentTracks: string[] = (bundle?.tracksAsked || []).filter(
 let pageTitle = paper.title;
 let pageDescription = "";
 if (kind === "paper") {
-  const summaryBundle = paper.decisive || paper.latest
-  pageDescription = `${paper.decisive ? verdictOf(paper.decisive) : "Experimental review only"}${
-    scoreDescription(summaryBundle) ? ` · ${scoreDescription(summaryBundle)}` : ""
-  }. ${paper.reviewCount > 1 ? `${paper.reviewCount} reviews on record. ` : ""}AI referee panel. Advisory, not a certification.`;
+  pageDescription = `${paper.decisive ? describe(paper.decisive) : "Experimental review only. "}${
+    paper.reviewCount > 1 ? `${paper.reviewCount} reviews on record. ` : ""
+  }Reviewed by an AI panel. Not a certification.`;
 } else if (kind === "review") {
   pageTitle = `${paper.title}, ${bundle.label}`
-  pageDescription = `${verdictOf(bundle)}${
-    scoreDescription(bundle) ? ` · ${scoreDescription(bundle)}` : ""
-  }. AI referee panel. Advisory, not a certification.`;
+  pageDescription = `${describe(bundle)}Reviewed by an AI panel. Not a certification.`;
 } else {
   // The version belongs in the title. Without it every document of a revised
   // paper shares a title with its round-1 counterpart. That affects 52 pages
@@ -147,24 +150,23 @@ const next = at >= 0 && at < flat.length - 1 ? flat[at + 1] : null;
             <p class="head__authors">{paper.authors.join(", ")}</p>
           )}
           {/* Two facts, never collapsed into one. The chip is what In Silico
-              did; the line under it is what the editor recommended and which
-              review that came from. A reader who sees "Revision needed" over
-              a constructive letter should be able to find the major-revision
-              recommendation it was derived from. */}
+              did; the line under it is the decision it was derived from, who
+              took that decision, and which review it came from. */}
           <div class="head__chips">
             <span class={`verdict verdict--${paper.status}`}>
               {STATUS[paper.status]}
             </span>
             {paper.decisive && !paper.decisive.deskRejected && (
               <span class="label">
-                panel recommended {verdictOf(paper.decisive).toLowerCase()}
+                {verdictOf(paper.decisive).toLowerCase()}, {deciderOf(paper.decisive)}
                 {paper.decisive !== paper.latest && ` · ${paper.decisive.label}`}
               </span>
             )}
             {!paper.decisive && (
-              <span class="label">no eligible editorial baseline</span>
+              <span class="label">supplementary reviews only, no decision</span>
             )}
             <span class="label">most recent · {paper.latest.reviewedAt}</span>
+            <EarlierPanel label={(paper.decisive || paper.latest).earlierPanel} />
           </div>
           <dl class="meta">
             {paper.latest.preprint.url && (
@@ -198,8 +200,9 @@ const next = at >= 0 && at < flat.length - 1 ? flat[at + 1] : null;
                   <th>Review</th>
                   <th>Round</th>
                   <th>Manuscript</th>
-                  <th>Recommendation</th>
-                  <th>Score</th>
+                  <th>Decision</th>
+                  <th>Chosen by</th>
+                  {anyScore && <th>Score</th>}
                   <th>Reviewed</th>
                 </tr>
               </thead>
@@ -231,13 +234,10 @@ const next = at >= 0 && at < flat.length - 1 ? flat[at + 1] : null;
                           {verdictOf(b)}
                         </span>
                       </td>
-                      <td class="mono">
-                        {b.readinessScore !== null
-                          ? `${b.readinessScore}/100`
-                          : b.meanScore !== null
-                            ? `${legacyScore100(b.meanScore)}/100`
-                            : "N/A"}
-                      </td>
+                      <td class="dim">{b.decidedByPerson ? "a person" : "a model"}</td>
+                      {anyScore && (
+                        <td class="mono">{scoreOf(b) !== null && `${scoreOf(b)}/100`}</td>
+                      )}
                       <td class="mono dim">{b.reviewedAt}</td>
                     </tr>
                   );
@@ -295,11 +295,8 @@ const next = at >= 0 && at < flat.length - 1 ? flat[at + 1] : null;
             <span class={`verdict verdict--${verdictClass(bundle)}`}>
               {verdictOf(bundle)}
             </span>
-            <span class="label">
-              {bundle.deskRejected
-                ? "no referee panel convened"
-                : "advisory · no human graded this paper"}
-            </span>
+            <span class="label">{deciderOf(bundle)}</span>
+            <EarlierPanel label={bundle.earlierPanel} />
           </div>
           <dl class="meta">
             {bundle.preprint.url && (
@@ -323,6 +320,9 @@ const next = at >= 0 && at < flat.length - 1 ? flat[at + 1] : null;
 
         <Notices provenance={bundle.provenance} />
 
+        <Judgement judgement={bundle.judgement} editor={bundle.editor} />
+
+        {/* Scores, which only a review from the earlier panel has. */}
         <EditorialScore
           readinessScore={bundle.readinessScore}
           readinessBreakdown={bundle.readinessBreakdown}
@@ -462,9 +462,8 @@ const next = at >= 0 && at < flat.length - 1 ? flat[at + 1] : null;
             <span class={`verdict verdict--${verdictClass(bundle)}`}>
               {verdictOf(bundle)}
             </span>
-            <span class="label">
-              panel verdict · {bundle.reviewedAt}
-            </span>
+            <span class="label">{deciderOf(bundle)} · {bundle.reviewedAt}</span>
+            <EarlierPanel label={bundle.earlierPanel} />
           </div>
         </header>
 

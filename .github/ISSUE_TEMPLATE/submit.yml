@@ -10,8 +10,8 @@ body:
         title, authors, and version ourselves.
 
         An editor starts each run by hand, so expect a wait. **The review is
-        published whatever it says**, and we will not take one down because you
-        dislike the recommendation.
+        published even if it is critical.** The person who submitted a paper, or
+        an author of it, can ask us to remove the review.
         [Read the policy](https://pgarrett-scripps.github.io/insilico/policy/)
 
   - type: input

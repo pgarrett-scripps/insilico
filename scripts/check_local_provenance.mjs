@@ -147,7 +147,8 @@ function codeCheck(overrides = {}) {
   };
 }
 
-function localRecord(overrides = {}) {
+// Exported for scripts/check_review_pages.mjs, which renders one.
+export function localRecord(overrides = {}) {
   return {
     schema_version: 4,
     generated_at: "2026-11-12T00:00:00+00:00",

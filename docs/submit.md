@@ -6,8 +6,8 @@ A preprint on arXiv, bioRxiv or medRxiv:
 - `https://www.biorxiv.org/content/10.64898/2026.04.28.721232v1`
 - `https://www.medrxiv.org/content/10.1101/2020.03.24.20042937v1`
 
-That is the whole submission. We pull the title, authors, abstract, version,
-official full text when available, and PDF when needed from the server ourselves.
+That is the whole submission. We get the title, authors, abstract, version and
+PDF from the server ourselves.
 
 Not a bare PDF link: a review has to name an exact, permanent version. A
 preprint server gives us a DOI, a version number and a file we can checksum. A
@@ -38,15 +38,13 @@ nobody else can fetch.
 
 ## What we cannot read
 
-- Scanned or image-only PDFs that also fail the OCR fallback.
+- Scanned PDFs with no text layer.
 - Paywalled or login-gated links.
 - Postings so new the server has not indexed them. bioRxiv and medRxiv take
   about a day to serve a PDF.
 
-Every text source is checked against the archive title and abstract. If official
-full text, PDF conversion, and OCR all fail, the run stops before a referee sees
-it. We add a note to your issue so you can post a readable revision and ask for
-another run.
+If no text can be read from the PDF, the run stops before any reviewer sees it.
+You can post a readable version and ask for another run.
 
 ## What happens next
 
@@ -58,13 +56,11 @@ another run.
    run next. This lookup is free and does not download the PDF or call a model.
    Editing the issue refreshes the same preview comment.
 3. **Your issue joins the queue.** Open submission issues are worked through
-   oldest first, and an editor runs the panel on their own machine when there is
-   time.
-4. **The submission passes [the desk](policy.md#the-desk).**
-5. **A pull request opens** with the full review, and a comment on your issue
-   links to it.
-6. **The review goes to the editor.** The
-   [editorial policy](policy.md#authority) governs publication.
+   oldest first. An editor [reads the submission](policy.md#the-desk), then runs
+   the panel on their own machine when there is time.
+4. **The editor reads the review and makes [the decision](policy.md#authority).**
+5. **A pull request opens** with the full review. Merging it publishes the
+   review.
 
 ## Submitting a revised draft
 
@@ -77,5 +73,5 @@ panel evaluates it.
 ## Reviewing your own work first
 
 Encouraged. Run the panel locally before submitting anywhere. See
-[`development.md`](development.md#running-a-review-locally). Nothing is
+[`development.md`](development.md#running-a-review). Nothing is
 submitted or published by running it yourself.

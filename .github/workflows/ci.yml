@@ -116,3 +116,7 @@ jobs:
       # check on a bundle before it pushes one.
       - name: Every published review rendered and no .md link escaped
         run: npm run check:rendered
+
+      # Builds a second copy of the site with invented current reviews in it.
+      - name: Old and new reviews say who decided, and internal links resolve
+        run: npm run check:review-pages
