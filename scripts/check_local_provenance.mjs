@@ -1093,7 +1093,7 @@ const laneReachedNothing = localRecord();
 laneReachedNothing.generator.run.citations = citations({
   hosts_reached: false,
   unchecked_reason:
-    "no lookup host could be reached, every request failed to connect, so the retry gaps were not waited out",
+    "no lookup host could be reached, every request failed to connect, so the lookups were not retried",
   counts: {
     references: 4,
     resolved: 0,

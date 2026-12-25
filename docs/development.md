@@ -77,7 +77,7 @@ produces.
 
 Every agent in the run reads the same manuscript through the same transport, and
 the only thing that distinguishes one reader from another is the prompt it was
-given. Three core reviewers in isolation and six specialist tracks are six
+given. Two core reviewers in isolation and six specialist tracks are six
 questions asked once each, not an independent replication of the review, so a
 local review is published as an experiment by default: public, citable, and
 unable to set the paper's editorial status or become the baseline for the next
@@ -167,7 +167,7 @@ PY=/path/to/.venv/bin/python
 
 $PY scripts/local_review.py fingerprint
 $PY scripts/local_review.py prepare --paper 10.1101/2026.03.12.711120 \
-    --out runs/prepared-example --arm full-two-track --reviewers 3
+    --out runs/prepared-example --arm full-two-track --reviewers 2
 ```
 
 `fingerprint` is the preflight. It prints the engine version, a SHA-256 over the
@@ -197,7 +197,7 @@ panel, and a second writes the readable reports:
 
 ```bash
 peerreview review runs/prepared-example/<fetched>.pdf runs/example \
-    --arm full-two-track --reviewers 3 --literature-cutoff 2026-11-12
+    --arm full-two-track --reviewers 2 --literature-cutoff 2026-11-12
 peerreview report runs/example/review
 ```
 
@@ -211,7 +211,7 @@ in its own `--help`:
 
 - `--reviewer-models` takes `A,B,C`, the list the core reviewers are drawn from
   in order, reviewer `i` taking the `i`-th and wrapping round. It defaults to
-  `claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5`.
+  `claude-sonnet-5-6,claude-opus-5-6`.
 - `--specialist-model` takes one id, the model every specialist runs. It
   defaults to `claude-sonnet-5-6`.
 - `--editor-model` takes one id. It defaults to `claude-fable-5-2`.
@@ -727,7 +727,7 @@ and the editor's own time rather than a dollar figure. A local record therefore
 reports no cost at all. `total_cost_usd` is `null`, and the schema requires it to
 be `null` rather than zero, because a zero would read as a measured free run.
 
-The real limit is the subscription's rate and usage limits. Three core reviewers
+The real limit is the subscription's rate and usage limits. Two core reviewers
 is the default for that reason, and `--reviewers` is the knob that costs
 capacity. The engine refuses an existing run directory, so a retry needs a new
 folder and never silently doubles a run.

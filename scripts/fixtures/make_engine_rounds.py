@@ -429,11 +429,13 @@ def editor_script(plan: dict, uids: dict, escalated: list):
     This is the judgement the engine makes no fixture a present of: every
     finding into an issue, the issues ranked with no gaps and no ties, and a
     ruling on each escalated finding. `submit_editor` refuses until all three
-    are done.
+    are done, and nothing is taken from an editor that has not been served the
+    whole manuscript and every finding, so the script reads both first.
     """
 
     def script(slot) -> None:
         slot.whole_paper()
+        slot.all_findings()
         slot.submit_issues(issues=issue_batch(plan, uids))
         slot.submit_editor(
             summary=plan["summary"], significance=plan["significance"],

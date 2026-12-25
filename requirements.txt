@@ -227,8 +227,8 @@ mcp==1.30.0 \
     --hash=sha256:445414625fce5c295faa505bb11bacece661ab6f4028d57c935db57820b7a3e4 \
     --hash=sha256:666edb5009503e1047c9d60346a756f94b261f05cc2625f23d41c728ffc484d0
     # via peerreviewagents
-peerreviewagents @ https://github.com/pgarrett-scripps/PeerReviewAgents/archive/d71542ca1d69c9388e71384e18eb3c7295ba884b.tar.gz \
-    --hash=sha256:e005778aaa87feda7d02c25de0bd994373facf2096e5620191da51951537825b
+peerreviewagents @ https://github.com/pgarrett-scripps/PeerReviewAgents/archive/915c252e8721de805ae78ab8e7b78f08d0a1c8c4.tar.gz \
+    --hash=sha256:cc54322c0343d14a30d409a069c84d5ff39b6e4b0e821ae0d8f1775a5376ee92
     # via -r requirements.in
 pillow==13.0.0 \
     --hash=sha256:02464da86f561f410e13b061ec37c3068a9cb557a095494157742d07b3c24a27 \

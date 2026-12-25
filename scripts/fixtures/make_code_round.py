@@ -448,10 +448,15 @@ def code_check_script(uids: dict):
 
 
 def editor_script(uids: dict):
-    """The editor's script: group what survived the code lane, and close."""
+    """The editor's script: group what survived the code lane, and close.
+
+    The engine takes nothing from an editor that has not been served the whole
+    manuscript and every finding, so the script reads both first.
+    """
 
     def script(slot) -> None:
         slot.whole_paper()
+        slot.all_findings()
         slot.submit_issues(issues=[
             {
                 "name": issue["name"],

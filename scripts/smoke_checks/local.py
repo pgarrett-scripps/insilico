@@ -69,11 +69,12 @@ SONNET = "claude-sonnet-5-6"
 OPUS = "claude-opus-5-6"
 HAIKU = "claude-haiku-5-5"
 FABLE = "claude-fable-5-2"
-# The models 0.9 hands out when nothing asks for anything else: the core
-# reviewers take this list in order, every specialist runs sonnet, the editor
-# runs fable and the recorder haiku. The fixture runs the defaults because a
-# panel where every reviewer shared one model is the shape 0.9 exists to stop,
-# and a fixture in that shape would let code that still assumes it pass.
+# The models this fixture's run was asked for. The core reviewers take this
+# list in order, every specialist runs sonnet, the editor runs fable and the
+# recorder haiku. The engine's own default is two core reviewers, and this run
+# asks for a third on a third model, because a panel where every reviewer shared
+# one model is the shape 0.9 exists to stop, and a fixture in that shape would
+# let code that still assumes it pass.
 REVIEWER_MODELS = (SONNET, OPUS, HAIKU)
 SPECIALIST_MODEL = SONNET
 EDITOR_MODEL = FABLE
@@ -1253,9 +1254,10 @@ CITATION_LEDGER_PATH = "citations/ledger.jsonl"
 
 # What the fixture lane holds, counted by the engine's own reader. Written out
 # rather than computed because the bare suite has no engine to build the lane
-# with, and `check_the_citation_counts_are_the_engines_own` builds it with the
-# engine and compares every number here against it, so nothing in this block
-# can drift away from what the engine would really report.
+# with, and `check_the_citation_lane_is_read_from_the_runs_own_ledger` builds it
+# with the engine and compares every number here against it, so nothing in this
+# block can drift away from what the engine would really report. `lookups` is
+# the one number held to a range, `CITATION_LOOKUPS`, for the reason given there.
 #
 # The lane ran with no route out, which is the fixture the engine's own
 # integration notes name, so the four references printed in the manuscript were
@@ -1296,6 +1298,13 @@ CITATION_COUNTS = {
     "unreadable_rows": 0,
 }
 
+# How many requests the offline lane can send. The four references ask for ten:
+# six at Crossref and four at Europe PMC. The engine stops asking a host after
+# four requests in a row go unanswered, so four at each is the least it sends.
+# It looks the references up side by side, so how many of the other two are
+# already on their way when Crossref is given up on depends on the machine.
+CITATION_LOOKUPS = range(8, 11)
+
 # The engine's own one-sentence summary of the lane. The record carries it word
 # for word and the published page never prints it: it bundles the three states
 # that are not findings about a reference in with the one that is, and it
@@ -1314,7 +1323,7 @@ CITATION_SUMMARY = (
 CITATION_HOSTS_REACHED = False
 CITATION_UNCHECKED_REASON = (
     "no lookup host could be reached — every request failed to connect, so the "
-    "retry gaps were not waited out"
+    "lookups were not retried"
 )
 
 # What the engine says the lane did not settle. These are carried through word
@@ -1330,15 +1339,22 @@ CITATION_PROBLEMS = [
 ]
 
 
-def _citation_record() -> dict:
-    """The citations block of a published record, as citation_record writes one."""
+def _citation_record(run: Path | None = None) -> dict:
+    """The citations block of a published record, as citation_record writes one.
+
+    Given a run folder, the number of lookups is the one that run's ledger
+    holds, because it differs between runs of the same fixture.
+    """
+    counts = dict(CITATION_COUNTS)
+    if run is not None:
+        counts["lookups"] = _citation_counts(run)["lookups"]
     return {
         "enabled": True,
         "complete": False,
         "stages_done": False,
         "hosts_reached": CITATION_HOSTS_REACHED,
         "unchecked_reason": CITATION_UNCHECKED_REASON,
-        "counts": dict(CITATION_COUNTS),
+        "counts": counts,
         "problems": list(CITATION_PROBLEMS),
         "summary": CITATION_SUMMARY,
         "workers": list(CITATION_WORKERS),
@@ -8187,7 +8203,10 @@ def check_the_citation_lane_is_read_from_the_runs_own_ledger() -> None:
             for key, value in citations["counts"].items()
             if isinstance(value, int) and not isinstance(value, bool)
         }
-        assert counts == CITATION_COUNTS, (
+        assert counts["lookups"] in CITATION_LOOKUPS, (
+            f"the offline lane sent a number of lookups it cannot send: {counts}"
+        )
+        assert counts == {**CITATION_COUNTS, "lookups": counts["lookups"]}, (
             "the engine counts this ledger differently from the constants this "
             f"suite checks pages against: {counts}"
         )
@@ -8210,7 +8229,7 @@ def check_the_citation_lane_is_read_from_the_runs_own_ledger() -> None:
         assert record["errors"] == [], (
             f"the lane's unfinished work was filed as something that went wrong: {record}"
         )
-        assert record["citations"] == _citation_record(), (
+        assert record["citations"] == _citation_record(run), (
             f"the published lane is not the one the engine read: {record['citations']}"
         )
         published = record["citations"]
@@ -8431,7 +8450,7 @@ def check_a_published_bundle_carries_no_ledger_and_no_lookup_cache() -> None:
             # What does travel is the lane's state, where a reader can use it.
             record = json.loads((destination / "provenance.json").read_text())
             published = record["generator"]["run"]["citations"]
-            assert published == _citation_record(), (
+            assert published == _citation_record(run), (
                 f"the lane's own state did not reach the record: {published}"
             )
 
