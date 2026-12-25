@@ -5186,6 +5186,174 @@ def check_a_rehearsal_cannot_be_copied_into_place_as_a_review() -> None:
         )
 
 
+@contextlib.contextmanager
+def _checkout_at(root: Path):
+    """A checkout somewhere harmless, for the check that rehearses for real."""
+    original = local_review.REPO, local_review.RUNS
+    local_review.REPO, local_review.RUNS = Path(root), Path(root) / "runs"
+    try:
+        with _published_tree(Path(root) / "docs" / "reviews") as reviews:
+            yield reviews, local_review.RUNS
+    finally:
+        local_review.REPO, local_review.RUNS = original
+
+
+def check_a_rehearsal_finishes_and_means_the_publish_would() -> None:
+    """No rehearsal could finish, because its own record broke the schema.
+
+    It goes through every check a published review does, so the two bundles made
+    from one run have to match in everything but the attestation and the
+    documents' account of it, and a run with a fault has to be refused by both.
+    """
+    rehearse, publish = ("--human-reviewed", "no"), ("--publish",)
+    home = str(Path.home().resolve())
+
+    def command(prepared: Path, run: Path, workspace: Path, *flags: str) -> tuple[int, str]:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            code = _publish(prepared, run, workspace, *flags)
+        return code, said.getvalue()
+
+    with _stub_engine(), tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        with _checkout_at(root) as (reviews, runs):
+            workspace = _workspace(root / "workspace")
+            run = _run_directory(root / "run")
+            published = reviews / "2026" / "fixture-paper" / "v1" / "r1"
+            rehearsed = runs / "rehearsal" / "fixture-paper" / "v1" / "r1"
+            prepared = _prepared(root / "prepared", published)
+
+            code, said = command(prepared, run, workspace, *rehearse)
+            assert code == 0, f"a normal rehearsal has to finish, got exit {code}: {said}"
+            assert not reviews.exists(), "a rehearsal wrote into the published tree"
+            assert f"less {rehearsed / 'summary.md'}" in said and "upload" not in said, (
+                f"a rehearsal has to say how to read it and not to upload it: {said}"
+            )
+            code, again = command(prepared, run, workspace, *rehearse)
+            assert code == 2 and "earlier rehearsal" in again, (
+                f"a second rehearsal has to say the first is in the way: {again}"
+            )
+
+            code, said = command(prepared, run, workspace, *publish)
+            assert code == 0, f"the run that rehearsed has to publish: {said}"
+            names = {path.name for path in published.iterdir()}
+            assert names == {path.name for path in rehearsed.iterdir()}, (
+                f"the two bundles hold different files: {names}"
+            )
+            told = {"summary.md", "decision_letter.md", "provenance.json", "manifest.json"}
+            for name in sorted(names - told):
+                assert (published / name).read_bytes() == (rehearsed / name).read_bytes(), (
+                    f"{name} differs between a rehearsal and the review it rehearsed"
+                )
+            for name in ("summary.md", "decision_letter.md"):
+                opening = (rehearsed / name).read_text(encoding="utf-8").splitlines()[:3]
+                assert "This is a rehearsal. No editor has confirmed reading it" in opening[2], (
+                    f"{name} has to open by saying what it is: {opening}"
+                )
+                assert "rehearsal" not in (published / name).read_text(encoding="utf-8"), (
+                    f"the published {name} calls itself a rehearsal"
+                )
+            records = [
+                json.loads((bundle / "provenance.json").read_text(encoding="utf-8"))
+                for bundle in (rehearsed, published)
+            ]
+            claims = [record["generator"].pop("attestation") for record in records]
+            for record in records:
+                record.pop("generated_at", None)
+            assert records[0] == records[1], "the records differ outside the attestation"
+            assert {k for k in claims[0] if claims[0][k] != claims[1][k]} == {
+                "human_reviewed_before_merge", "rehearsal", "statement",
+            }, f"the attestations differ in something else: {claims}"
+
+            # Copied into the published tree, whole and with a true manifest.
+            record = json.loads((rehearsed / "provenance.json").read_text(encoding="utf-8"))
+            shutil.rmtree(published)
+            shutil.copytree(rehearsed, published)
+            try:
+                review_schema.assert_valid_provenance(record, source="copied")
+            except review_schema.InvalidProvenance as refusal:
+                assert "human_reviewed_before_merge" in str(refusal), refusal
+                assert "attestation/rehearsal" in str(refusal), refusal
+            else:
+                raise AssertionError("the published schema accepted a rehearsal")
+            for folder in (rehearsed, published):
+                try:
+                    local_review.finished_bundle(str(folder))
+                except local_review.CommandError as refusal:
+                    assert "is a rehearsal" in str(refusal), refusal
+                else:
+                    raise AssertionError(f"upload accepted the rehearsal in {folder}")
+
+            # The schema's other rules still hold for a rehearsal, and a record
+            # claiming either half of a publication is not one.
+            for change in (
+                lambda r: r["generator"]["run"].update(review_guard_status="unheard-of"),
+                lambda r: r["generator"]["transport"].update(provider="codex"),
+                lambda r: r["generator"]["attestation"].update(editor=""),
+                lambda r: r["generator"]["attestation"].update(rehearsal=False),
+                lambda r: r["generator"]["attestation"].update(human_reviewed_before_merge=True),
+                lambda r: r.pop("schema_version"),
+            ):
+                broken = json.loads(json.dumps(record))
+                review_schema.assert_valid_rehearsal(broken)
+                change(broken)
+                try:
+                    review_schema.assert_valid_rehearsal(broken)
+                except review_schema.InvalidProvenance:
+                    continue
+                raise AssertionError(f"a faulty rehearsal validated: {broken['generator']}")
+
+            # And the command asks it, rather than only being able to.
+            build = local_review.build_provenance
+
+            def misbuilt(**given):
+                made = build(**given)
+                made["generator"]["run"]["review_guard_status"] = "unheard-of"
+                return made
+
+            spot = reviews / "2026" / "misbuilt" / "v1" / "r1"
+            local_review.build_provenance = misbuilt
+            try:
+                for flags in (rehearse, publish):
+                    code, said = command(_prepared(root / "misbuilt", spot), run, workspace, *flags)
+                    assert code == 2 and "review_guard_status" in said, (
+                        f"a record the schema refuses has to stop {' '.join(flags)}: {said}"
+                    )
+            finally:
+                local_review.build_provenance = build
+            assert not spot.exists() and not (runs / "rehearsal" / "misbuilt").exists()
+
+            # A run with a real fault, asked for both ways.
+            def issue(**change):
+                return {"issues.json": dict(PACKAGE, issues=[dict(ISSUES[0], **change), *ISSUES[1:]])}
+
+            faults = (
+                ("unfinished", {"issues.json": None}, {}, "does not read this run as publishable"),
+                ("issue-id", issue(id="not-an-id"), {}, "carry an id that is not an id"),
+                ("leak", issue(evidence_log=f"{home}/runs/out/log.txt"), {}, "names the machine"),
+                ("unidentified", {}, {"publishable": False}, "cannot be published"),
+            )
+            shutil.rmtree(rehearsed)
+            for flags in (rehearse, publish):
+                code, said = command(prepared, run, workspace, *flags)
+                assert code == 2 and "Refusing to overwrite an existing review bundle" in said, (
+                    f"a review already published has to stop {' '.join(flags)}: {said}"
+                )
+            assert not rehearsed.exists(), "a refused rehearsal left a bundle behind"
+            for name, files, plan, expected in faults:
+                faulty = _run_directory(root / f"run-{name}", **files)
+                spot = reviews / "2026" / name / "v1" / "r1"
+                asked = _prepared(root / f"prepared-{name}", spot, **plan)
+                for flags in (rehearse, publish):
+                    code, said = command(asked, faulty, workspace, *flags)
+                    assert code == 2 and expected in " ".join(said.split()), (
+                        f"{name} with {' '.join(flags)} has to be refused, got exit {code}: {said}"
+                    )
+                assert not spot.exists() and not (runs / "rehearsal" / name).exists(), (
+                    f"{name}: a refused run left a bundle behind"
+                )
+
+
 def check_a_written_bundle_carries_no_local_path() -> None:
     """Publish a run whose package is full of paths, then read the bundle back.
 
@@ -7950,9 +8118,8 @@ def check_an_agent_on_another_program_cannot_be_published() -> None:
     """A run can say claude-code and still hold a reviewer another program ran.
 
     The engine writes one provider for the whole run and the program beside each
-    agent, so the provider alone let a mixed run through. Both the publish guard
-    and the step that writes the record have to refuse it, and the second is
-    reached by a rehearsal, which never meets the first.
+    agent, so the provider alone let a mixed run through. A rehearsal meets the
+    same guard as a published review and has to be refused by it too.
     """
     in_process = {
         "label": "recorder", "agentType": "recorder", "attempt": 1, "tokens": 0,
@@ -8026,9 +8193,8 @@ def check_an_agent_on_another_program_cannot_be_published() -> None:
             else:
                 raise AssertionError(f"{name}: a run where {expected} passed the publish guard")
 
-        # The command publishes the normal run and refuses the mixed one. The
-        # rehearsal skips the publish guard, so what refuses it is the step
-        # that writes the record.
+        # The command publishes the normal run and refuses the mixed one, asked
+        # for either way.
         workspace = _workspace(root / "workspace")
         mixed = refused[0][1]
         for name, change, flags in (
@@ -9361,6 +9527,10 @@ ENGINE_BACKED = (
     (
         check_a_rehearsal_cannot_be_copied_into_place_as_a_review,
         "a rehearsal cannot be copied into place as a published review",
+    ),
+    (
+        check_a_rehearsal_finishes_and_means_the_publish_would,
+        "a rehearsal finishes, matches what publish writes, and is refused as a review",
     ),
     (
         check_a_written_bundle_carries_no_local_path,

@@ -290,3 +290,35 @@ def assert_valid_provenance(record: object, *, source: str = "provenance.json") 
     problems = provenance_problems(record)
     if problems:
         raise InvalidProvenance(f"{source}: invalid review provenance: {', '.join(problems)}")
+
+
+# The two claims a rehearsal cannot make, as it has to state them and as the
+# schema requires a published record to state them.
+REHEARSED = {"human_reviewed_before_merge": False, "rehearsal": True}
+PUBLISHED = {"human_reviewed_before_merge": True, "rehearsal": False}
+
+
+def assert_valid_rehearsal(record: object, *, source: str = "provenance.json") -> None:
+    """Refuse a rehearsal that could not be published, or that claims it was.
+
+    The schema describes published records and is not loosened here. The record
+    has to say it is a rehearsal nobody attested to reading, and then a copy of
+    it with only those two claims turned round goes through the published schema
+    whole. So every other rule is the published one, read from the one file.
+    """
+    generator = record.get("generator") if isinstance(record, dict) else None
+    attestation = generator.get("attestation") if isinstance(generator, dict) else None
+    if not isinstance(attestation, dict) or any(
+        attestation.get(name) is not value for name, value in REHEARSED.items()
+    ):
+        raise InvalidProvenance(
+            f"{source}: invalid rehearsal: it has to say it is a rehearsal and "
+            "that nobody attested to reading it"
+        )
+    if record.get("schema_version") is None:
+        raise InvalidProvenance(f"{source}: invalid rehearsal: it names no schema_version")
+    as_published = {
+        **record,
+        "generator": {**generator, "attestation": {**attestation, **PUBLISHED}},
+    }
+    assert_valid_provenance(as_published, source=source)
