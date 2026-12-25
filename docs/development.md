@@ -214,7 +214,7 @@ in its own `--help`:
   `claude-sonnet-5-6,claude-opus-5-6`.
 - `--specialist-model` takes one id, the model every specialist runs. It
   defaults to `claude-sonnet-5-6`.
-- `--editor-model` takes one id. It defaults to `claude-fable-5-2`.
+- `--editor-model` takes one id. It defaults to `claude-opus-5-6`.
 - `--reader-model` takes one id, the model that reads the manuscript against
   its page images before any reviewer sees it. It defaults to
   `claude-sonnet-5-6`. Nothing sets a recorder model: the engine records the

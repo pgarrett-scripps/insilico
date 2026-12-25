@@ -68,16 +68,15 @@ CITATION_WORKERS = ("cite-1", "cite-2")
 SONNET = "claude-sonnet-5-6"
 OPUS = "claude-opus-5-6"
 HAIKU = "claude-haiku-5-5"
-FABLE = "claude-fable-5-2"
 # The models this fixture's run was asked for. The core reviewers take this
-# list in order, every specialist runs sonnet, the editor runs fable and the
+# list in order, every specialist runs sonnet, the editor runs opus and the
 # recorder haiku. The engine's own default is two core reviewers, and this run
 # asks for a third on a third model, because a panel where every reviewer shared
 # one model is the shape 0.9 exists to stop, and a fixture in that shape would
 # let code that still assumes it pass.
 REVIEWER_MODELS = (SONNET, OPUS, HAIKU)
 SPECIALIST_MODEL = SONNET
-EDITOR_MODEL = FABLE
+EDITOR_MODEL = OPUS
 RECORDER_MODEL = HAIKU
 # 0.9's own default for a citation worker, which is the cheap model: a worker
 # reads a stored abstract and answers one question about one sentence.
@@ -1041,7 +1040,7 @@ def _planned_models() -> dict[str, str]:
 
 
 EXPECTED_MODEL_PHRASE = (
-    f"{SONNET} (7 agents), {HAIKU} (2 agents), {FABLE} (1 agent), {OPUS} (1 agent)"
+    f"{SONNET} (7 agents), {HAIKU} (2 agents), {OPUS} (2 agents)"
 )
 
 # The plugin and engine files the run loaded, hashed at the moment it started.
